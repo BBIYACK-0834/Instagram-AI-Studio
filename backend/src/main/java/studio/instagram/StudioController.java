@@ -43,7 +43,8 @@ class StudioController {
     @GetMapping("/session")
     SessionView session(HttpServletRequest request) {
         UUID owner = user(request);
-        return new SessionView(owner != null, instagram.configured(), owner == null ? List.of() : accounts.list(owner));
+        return new SessionView(owner != null, instagram.configured(), instagram.publicCallbackUrl(),
+                owner == null ? List.of() : accounts.list(owner));
     }
 
     // The required custom header keeps cross-origin forms from starting or changing a session.
@@ -176,6 +177,7 @@ class StudioController {
                 .cacheControl(CacheControl.noStore()).build();
     }
 
-    record SessionView(boolean signedIn, boolean instagramConfigured, List<Accounts.AccountView> accounts) {}
+    record SessionView(boolean signedIn, boolean instagramConfigured, String instagramCallbackUrl,
+                       List<Accounts.AccountView> accounts) {}
     private record OAuthAttempt(String state, UUID owner, String expectedAccount, Instant deadline) {}
 }

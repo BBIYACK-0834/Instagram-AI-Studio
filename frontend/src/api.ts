@@ -1,7 +1,9 @@
 export type Account = {
   id: string; username: string; expiresAt: string; needsReconnect: boolean; primaryAccount: boolean;
 };
-export type Session = { signedIn: boolean; instagramConfigured: boolean; accounts: Account[] };
+export type Session = {
+  signedIn: boolean; instagramConfigured: boolean; instagramCallbackUrl: string | null; accounts: Account[];
+};
 export type Profile = {
   username: string; name?: string; followers_count?: number; follows_count?: number;
   media_count?: number; profile_picture_url?: string;

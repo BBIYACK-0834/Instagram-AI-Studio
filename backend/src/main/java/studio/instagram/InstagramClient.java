@@ -54,18 +54,19 @@ class InstagramClient {
     }
 
     boolean configured() {
-        if (!appId.matches("[0-9]+") || secret.isBlank() || redirectUri.isBlank()) {
-            return false;
-        }
-        URI uri;
+        return appId.matches("[0-9]+") && !secret.isBlank() && publicCallbackUrl() != null;
+    }
+
+    String publicCallbackUrl() {
         try {
-            uri = URI.create(redirectUri);
+            URI uri = URI.create(redirectUri);
+            boolean valid = "https".equals(uri.getScheme()) && uri.getHost() != null
+                    && uri.getRawQuery() == null && uri.getRawFragment() == null && uri.getRawUserInfo() == null
+                    && "/api/oauth/instagram/callback".equals(uri.getRawPath());
+            return valid ? redirectUri : null;
         } catch (IllegalArgumentException ex) {
-            return false;
+            return null;
         }
-        return "https".equals(uri.getScheme()) && uri.getHost() != null && uri.getRawQuery() == null
-                && uri.getRawFragment() == null && uri.getRawUserInfo() == null
-                && "/api/oauth/instagram/callback".equals(uri.getPath());
     }
 
     URI authorize(String state, boolean forceReauth) {

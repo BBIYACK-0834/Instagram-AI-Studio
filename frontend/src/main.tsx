@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api, errorMessage, instagramLink, mediaLink, nextPage } from './api';
 import type { Account, Insights, Media, Page, Profile, Session } from './api';
+import { InstagramSetup, instagramSetupState } from './InstagramSetup';
 import './style.css';
 
 const number = new Intl.NumberFormat('ko-KR');
@@ -34,8 +35,8 @@ function Notice({ children }: { children: React.ReactNode }) {
   return <div className="notice" role="status"><CircleAlert size={18} />{children}</div>;
 }
 
-function Login({ configured, status, start, busy }: {
-  configured: boolean; status: string; start: () => void; busy: boolean;
+function Login({ ready, status, start, busy, openSetup }: {
+  ready: boolean; status: string; start: () => void; busy: boolean; openSetup: () => void;
 }) {
   return <div className="landing">
     <header className="landing-header"><Brand /><span>크리에이터 워크스페이스</span></header>
@@ -44,12 +45,14 @@ function Login({ configured, status, start, busy }: {
         <span className="intro-label"><span /> Instagram 크리에이터 스튜디오</span>
         <h1>내 콘텐츠의 성과를<br /><em>한곳에서.</em></h1>
         <p>Instagram 프로페셔널 계정을 연결하고, 게시물과 릴스의 도달·공유·저장 성과를 확인하세요.</p>
-        <button className="button primary login-button" disabled={busy || !configured} onClick={start}>
-          <Instagram size={20} />{busy ? '연결 중…' : 'Instagram으로 로그인'}<ArrowRight size={17} />
-        </button>
+        <div className="login-actions">
+          <button className="button primary login-button" disabled={busy} onClick={ready ? start : openSetup}>
+            <Instagram size={20} />{busy ? '연결 중…' : ready ? 'Instagram으로 로그인' : 'Instagram 연결 설정'}<ArrowRight size={17} />
+          </button>
+          {ready && <button className="button subtle setup-entry" type="button" onClick={openSetup}>연결 설정 안내</button>}
+        </div>
         {status && <Notice>{status}</Notice>}
-        {!configured && <Notice>연결을 시작하려면 서버에 Meta 앱 설정이 필요합니다.</Notice>}
-        {configured && <div className="caption"><Check size={15} /> 크리에이터 및 비즈니스 계정 지원</div>}
+        {ready && <div className="caption"><Check size={15} /> 크리에이터 및 비즈니스 계정 지원</div>}
       </section>
       <div className="login-visual" aria-hidden="true">
         <div className="orbit orbit-one" /><div className="orbit orbit-two" />
@@ -217,6 +220,7 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState('');
   const [view, setView] = useState<'overview' | 'settings'>('overview');
+  const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(location.search).get('setup') === 'instagram');
   const [confirm, setConfirm] = useState<Account>();
   const refreshSession = useCallback(async () => {
     try {
@@ -239,7 +243,21 @@ function App() {
   const start = (intent: 'login' | 'link' | 'reconnect', id?: string) => void perform(() => authorize(intent, id));
   if (!session) return <main className="loading-shell"><Brand /><p role="status">{status || 'Studio를 불러오는 중…'}</p>
     {status && <button className="button subtle" onClick={() => { setStatus(''); void refreshSession(); }}>다시 시도</button>}</main>;
-  if (!session.signedIn) return <Login configured={session.instagramConfigured} status={status} busy={busy} start={() => start('login')} />;
+  const { ready } = instagramSetupState(session, location.origin);
+  const openSetup = () => {
+    history.replaceState(null, '', '/?setup=instagram');
+    setSetupOpen(true);
+  };
+  const closeSetup = () => {
+    history.replaceState(null, '', '/');
+    setSetupOpen(false);
+  };
+  if (setupOpen) return <div className="landing setup-landing">
+    <header className="landing-header"><Brand /></header>
+    <InstagramSetup session={session} status={status} busy={busy} close={closeSetup}
+      check={() => void perform(refreshSession)} connect={() => start(session.signedIn ? 'link' : 'login')} />
+  </div>;
+  if (!session.signedIn) return <Login ready={ready} status={status} busy={busy} start={() => start('login')} openSetup={openSetup} />;
   const current = session.accounts.find(account => account.id === selectedId) ?? session.accounts[0];
   return <div className="dashboard">
     <aside className="sidebar"><Brand />
@@ -258,19 +276,19 @@ function App() {
           <select aria-label="Instagram 계정" value={current.id} onChange={event => setSelectedId(event.target.value)}>
             {session.accounts.map(account => <option key={account.id} value={account.id}>@{account.username}</option>)}
           </select></label>}
-        {view === 'settings' && <button className="button primary" disabled={busy || !session.instagramConfigured} onClick={() => start('link')}><Plus size={18} /> 계정 연결</button>}
+        {view === 'settings' && <button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button>}
       </header>
       {status && <Notice>{status}</Notice>}
-      {!session.instagramConfigured && <Notice>OAuth에 필요한 Meta 앱 서버 설정을 확인해 주세요.</Notice>}
+      {!ready && <Notice>Instagram 연결 설정에서 서버와 접속 주소를 확인해 주세요.</Notice>}
       {view === 'overview' && (current
-        ? <AccountContent key={current.id + ':' + current.needsReconnect + ':' + current.expiresAt} account={current} refreshSession={refreshSession} reconnect={() => start('reconnect', current.id)} />
-        : <div className="panel empty"><h2>연결된 계정이 없습니다</h2><button className="button primary" disabled={busy || !session.instagramConfigured} onClick={() => start('link')}><Plus size={18} /> 계정 연결</button></div>)}
+        ? <AccountContent key={current.id + ':' + current.needsReconnect + ':' + current.expiresAt} account={current} refreshSession={refreshSession} reconnect={ready ? () => start('reconnect', current.id) : openSetup} />
+        : <div className="panel empty"><h2>연결된 계정이 없습니다</h2><button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button></div>)}
       {view === 'settings' && <section className="panel accounts-list" aria-label="연결된 계정">
         {!session.accounts.length && <p>연결된 계정이 없습니다.</p>}
         {session.accounts.map(account => <div className="account-row" key={account.id}>
           <span className="avatar-placeholder"><Instagram size={23} /></span>
           <div className="account-detail"><h2>@{account.username} {account.primaryAccount && <small>대표 계정</small>}</h2><p>{account.needsReconnect ? '재연결 필요' : '토큰 만료 예정 · ' + date.format(new Date(account.expiresAt)) + ' KST'}</p></div>
-          <div className="account-actions"><button className="button subtle" disabled={busy || !session.instagramConfigured} onClick={() => start('reconnect', account.id)}>다시 연결</button>
+          <div className="account-actions"><button className="button subtle" disabled={busy || !ready} onClick={() => start('reconnect', account.id)}>다시 연결</button>
             <button className="button subtle" disabled={busy} onClick={() => setConfirm(account)}>연결 해제</button></div>
         </div>)}
         {confirm && <div className="confirm" role="group" aria-label="연결 해제 확인"><p>@{confirm.username} 계정의 연결을 해제할까요?</p>

@@ -25,6 +25,20 @@ class StudioControllerTest {
     }
 
     @Test
+    void setupStatusExposesOnlyPublicCallbackAndReadiness() throws Exception {
+        when(instagram.publicCallbackUrl()).thenReturn("https://studio.example/api/oauth/instagram/callback");
+        when(instagram.configured()).thenReturn(false);
+        mvc.perform(get("/api/session"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.signedIn").value(false))
+                .andExpect(jsonPath("$.instagramConfigured").value(false))
+                .andExpect(jsonPath("$.instagramCallbackUrl").value("https://studio.example/api/oauth/instagram/callback"))
+                .andExpect(jsonPath("$.appId").doesNotExist())
+                .andExpect(jsonPath("$.appSecret").doesNotExist());
+    }
+
+    @Test
     void oauthRejectsWrongStateAndConsumesValidStateOnlyOnce() throws Exception {
         var response = mvc.perform(post("/api/oauth/instagram/start").header("X-Studio-Request", "1"))
                 .andExpect(status().isOk()).andReturn();

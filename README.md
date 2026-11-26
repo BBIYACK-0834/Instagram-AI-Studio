@@ -42,6 +42,9 @@ docker compose exec ai python -c "from urllib.request import urlopen; print(urlo
 
 ### 실제 @yagi_bbi 연결
 
+Studio 첫 화면의 **Instagram 연결 설정**을 누르거나 `/?setup=instagram`을 열면 Meta 앱 등록, 콜백 주소 복사, 서버 설정 확인, Instagram 로그인 순서로 진행할 수 있습니다. 운영자가 서버 설정을 마친 뒤 화면의 **설정 다시 확인**을 누르세요. 화면은 서버에 설정된 콜백과 현재 접속 주소를 비교합니다. 실제 Meta 등록과 권한은 로그인 과정에서 확인됩니다.
+
+
 1. Instagram에서 `@yagi_bbi`가 공개 프로페셔널 계정(크리에이터 또는 비즈니스)인지 확인합니다.
 2. [Meta App Dashboard](https://developers.facebook.com/apps/)에서 Instagram 앱을 만들고 **Instagram → API setup with Instagram login**을 엽니다. 개발 테스트에는 관리하는 계정을 앱의 Instagram 테스트 계정으로 추가합니다. Dashboard가 초대 수락을 요구하면 Instagram에서 수락합니다.
 3. 로컬 Compose의 `127.0.0.1:8080`으로 연결되는 HTTPS 테스트 터널 또는 공개 HTTPS 호스트를 준비합니다. **Set up Instagram business login → Business login settings → OAuth Redirect URIs**에 `https://<테스트호스트>/api/oauth/instagram/callback`을 등록합니다. 브라우저에서도 같은 HTTPS 호스트의 루트에서 로그인해야 세션 쿠키를 콜백에서 확인할 수 있습니다. 등록 값과 환경변수의 경로 및 끝 슬래시를 일치시킵니다. 앱은 끝 슬래시가 없는 위 경로를 사용합니다.
