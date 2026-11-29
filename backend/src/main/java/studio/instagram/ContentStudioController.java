@@ -1,0 +1,128 @@
+package studio.instagram;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.util.*;
+import org.springframework.http.*;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+
+@RestController
+@RequestMapping("/api/accounts/{account}/studio")
+class ContentStudioController {
+    private final ContentStudio studio;
+    private final ContentWorkerClient worker;
+    private final InstagramClient instagram;
+    private final InstagramData data;
+
+    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram, InstagramData data) {
+        this.studio = studio;
+        this.worker = worker;
+        this.instagram = instagram;
+        this.data = data;
+    }
+
+    @GetMapping("/settings")
+    JsonNode settings(HttpServletRequest request, @PathVariable String account) {
+        return studio.settings(StudioController.requireUser(request), account);
+    }
+
+    @PutMapping(value = "/settings", headers = "X-Studio-Request=1")
+    JsonNode settings(HttpServletRequest request, @PathVariable String account, @RequestBody JsonNode body) {
+        return studio.settings(StudioController.requireUser(request), account, body);
+    }
+
+    @PostMapping(value = "/running", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void running(HttpServletRequest request, @PathVariable String account, @RequestParam boolean enabled) {
+        studio.running(StudioController.requireUser(request), account, enabled);
+    }
+
+    @GetMapping("/evidence")
+    List<Map<String,Object>> evidence(HttpServletRequest request, @PathVariable String account,
+            @RequestParam(defaultValue = "0") int offset) {
+        return studio.evidence(StudioController.requireUser(request), account, offset);
+    }
+
+    @PostMapping(value = "/evidence", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void evidence(HttpServletRequest request, @PathVariable String account, @RequestBody JsonNode body) {
+        studio.addEvidence(StudioController.requireUser(request), account, body);
+    }
+
+    @PostMapping(value = "/evidence/import", headers = "X-Studio-Request=1")
+    Map<String, Integer> importTrends(HttpServletRequest request, @PathVariable String account) {
+        return Map.of("items", studio.importTrends(StudioController.requireUser(request), account));
+    }
+
+    @DeleteMapping(value = "/evidence/{source}", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void remove(HttpServletRequest request, @PathVariable String account, @PathVariable UUID source) {
+        studio.deleteEvidence(StudioController.requireUser(request), account, source);
+    }
+
+    @GetMapping("/runs")
+    List<Map<String,Object>> runs(HttpServletRequest request, @PathVariable String account) {
+        return studio.runs(StudioController.requireUser(request), account);
+    }
+
+    @PostMapping(value = "/runs", headers = "X-Studio-Request=1")
+    Map<String,UUID> run(HttpServletRequest request, @PathVariable String account) {
+        return Map.of("id", studio.create(StudioController.requireUser(request), account));
+    }
+
+    @GetMapping("/runs/{id}")
+    Map<String,Object> run(HttpServletRequest request, @PathVariable String account, @PathVariable UUID id) {
+        return studio.run(StudioController.requireUser(request), account, id);
+    }
+
+    @PostMapping(value = "/runs/{id}/actions/{action}", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void action(HttpServletRequest request, @PathVariable String account, @PathVariable UUID id,
+            @PathVariable String action, @RequestBody JsonNode body) {
+        UUID owner = StudioController.requireUser(request);
+        if (action.equals("reconcile")) {
+            studio.submitReconciliation(owner, account, id, body.path("mediaId").asText(), instagram);
+        } else if (action.equals("dismiss-unpublished")) {
+            studio.dismissUnpublished(owner, account, id, instagram);
+        } else {
+            studio.action(owner, account, id, action, body);
+        }
+    }
+
+    @GetMapping("/runs/{id}/assets/{file}")
+    ResponseEntity<StreamingResponseBody> asset(HttpServletRequest request, @PathVariable String account,
+            @PathVariable UUID id, @PathVariable String file, @RequestHeader(value = "Range", required=false) String range) {
+        studio.verifyAsset(StudioController.requireUser(request), account, id, file);
+        var response = worker.asset(id, file, range);
+        var builder = ResponseEntity.status(response.statusCode());
+        for (String header : List.of("Content-Type","Content-Length","Content-Range","Accept-Ranges")) {
+            response.headers().firstValue(header).ifPresent(value -> builder.header(header, value));
+        }
+        return builder.body(output -> {
+            try (var source = response.body()) { source.transferTo(output); }
+        });
+    }
+
+    @GetMapping("/audience")
+    Map<String,Long> audience(HttpServletRequest request, @PathVariable String account) {
+        return data.audience(StudioController.requireUser(request), account);
+    }
+
+    @GetMapping("/usage")
+    Map<String,Object> usage(HttpServletRequest request, @PathVariable String account) {
+        return studio.usage(StudioController.requireUser(request), account);
+    }
+
+    @ModelAttribute
+    void headers(HttpServletResponse response) {
+        response.setHeader("Cache-Control","no-store");
+        response.setHeader("Referrer-Policy","no-referrer");
+    }
+
+    @ExceptionHandler(StudioError.class)
+    ResponseEntity<Map<String,String>> error(StudioError ex) {
+        return ResponseEntity.status(ex.status).cacheControl(CacheControl.noStore()).body(Map.of("error",ex.code));
+    }
+}

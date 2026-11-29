@@ -159,12 +159,12 @@ class StudioController {
         return ResponseEntity.status(ex.status).cacheControl(CacheControl.noStore()).body(Map.of("error", ex.code));
     }
 
-    private UUID user(HttpServletRequest request) {
+    private static UUID user(HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         return session == null ? null : (UUID) session.getAttribute(SESSION_USER);
     }
 
-    private UUID requireUser(HttpServletRequest request) {
+    static UUID requireUser(HttpServletRequest request) {
         UUID owner = user(request);
         if (owner == null) {
             throw new StudioError(HttpStatus.UNAUTHORIZED, "login_required");

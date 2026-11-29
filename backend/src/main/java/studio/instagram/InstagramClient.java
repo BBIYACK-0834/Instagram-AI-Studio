@@ -29,6 +29,8 @@ class InstagramClient {
     private final String version;
     private final URI graph;
     private final URI tokenEndpoint;
+    @Value("${STUDIO_PUBLISH_ENABLED:false}")
+    private boolean publishEnabled;
 
     @Autowired
     InstagramClient(ObjectMapper json, @Value("${INSTAGRAM_APP_ID:}") String appId,
@@ -74,7 +76,7 @@ class InstagramClient {
             throw new StudioError(HttpStatus.SERVICE_UNAVAILABLE, "meta_not_configured");
         }
         return withQuery(URI.create(AUTH_URL), Map.of("client_id", appId, "redirect_uri", redirectUri,
-                "response_type", "code", "scope", SCOPES, "state", state, "enable_fb_login", "false",
+                "response_type", "code", "scope", publishEnabled ? SCOPES + ",instagram_business_content_publishing" : SCOPES, "state", state, "enable_fb_login", "false",
                 "force_reauth", Boolean.toString(forceReauth)));
     }
 
@@ -112,6 +114,42 @@ class InstagramClient {
 
     JsonNode insight(String mediaId, String metric, String token) {
         return graph(mediaId + "/insights", Map.of("metric", metric), token);
+    }
+
+    JsonNode audience(String account, String token) {
+        return graph(account + "/insights", Map.of("metric", "follower_demographics", "metric_type", "total_value",
+                "period", "lifetime", "timeframe", "last_30_days", "breakdown", "age"), token);
+    }
+
+    String createContainer(String account, Map<String, String> parameters, String token) {
+        return responseId(post(account + "/media", parameters, token));
+    }
+
+    String containerStatus(String id, String token) {
+        requireId(id);
+        return required(graph(id, Map.of("fields", "status_code"), token), "status_code");
+    }
+
+    String publish(String account, String containerId, String token) {
+        return responseId(post(account + "/media_publish", Map.of("creation_id", containerId), token));
+    }
+
+    JsonNode verifyPublishedMedia(String id, String token) {
+        requireId(id);
+        return graph(id, Map.of("fields", "id,owner,permalink,timestamp,caption,media_product_type"), token);
+    }
+
+    private String responseId(JsonNode response) {
+        String id = required(response, "id");
+        requireId(id);
+        return id;
+    }
+
+    private JsonNode post(String path, Map<String, String> params, String token) {
+        return send(HttpRequest.newBuilder(graph.resolve("/" + version + "/" + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(query(params))));
     }
 
     private JsonNode graph(String path, Map<String, String> params, String token) {

@@ -99,9 +99,15 @@ class Accounts {
 
     void disconnect(UUID owner, String id) {
         InstagramClient.requireId(id);
-        if (db.update("DELETE FROM instagram_accounts WHERE owner_id=? AND instagram_id=?", owner, id) == 0) {
-            throw new StudioError(HttpStatus.NOT_FOUND, "account_not_found");
-        }
+        tx.executeWithoutResult(status -> {
+            db.update("""
+                    UPDATE studio_automation SET next_run_at=NULL,
+                      config=config || '{"running":false,"paused":true}'::jsonb WHERE owner_id=? AND account_id=?
+                    """, owner, id);
+            if (db.update("DELETE FROM instagram_accounts WHERE owner_id=? AND instagram_id=?", owner, id) == 0) {
+                throw new StudioError(HttpStatus.NOT_FOUND, "account_not_found");
+            }
+        });
     }
 
     <T> T withAccount(UUID owner, String id, Function<String, T> request) {

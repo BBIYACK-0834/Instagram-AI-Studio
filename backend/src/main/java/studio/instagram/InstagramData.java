@@ -86,6 +86,27 @@ class InstagramData {
         });
     }
 
+    Map<String, Long> audience(UUID owner, String account) {
+        return accounts.withAccount(owner, account, token -> {
+            Map<String, Long> buckets = new java.util.TreeMap<>();
+            JsonNode response = instagram.audience(account, token);
+            for (JsonNode metric : response.path("data")) {
+                if (!"follower_demographics".equals(metric.path("name").asText())) continue;
+                for (JsonNode breakdown : metric.path("total_value").path("breakdowns")) {
+                    if (!"age".equals(breakdown.path("dimension_keys").path(0).asText())) continue;
+                    for (JsonNode item : breakdown.path("results")) {
+                        String age = item.path("dimension_values").path(0).asText();
+                        JsonNode value = item.path("value");
+                        if (age.matches("[0-9]{1,3}(-[0-9]{1,3}|[+])") && value.isIntegralNumber() && value.asLong() >= 0) {
+                            buckets.put(age, value.asLong());
+                        }
+                    }
+                }
+            }
+            return buckets;
+        });
+    }
+
     static Metric readMetric(JsonNode response, String name) {
         JsonNode data = response.path("data");
         if (!data.isArray()) {

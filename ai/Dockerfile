@@ -1,8 +1,11 @@
 FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py ./
+RUN mkdir -p /var/lib/studio-media && chown 10001:10001 /var/lib/studio-media
+ENV STUDIO_MEDIA_ROOT=/var/lib/studio-media
 USER 10001:10001
 EXPOSE 8000
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

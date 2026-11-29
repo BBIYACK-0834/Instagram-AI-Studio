@@ -7,6 +7,7 @@ import {
 import { api, errorMessage, instagramLink, mediaLink, nextPage } from './api';
 import type { Account, Insights, Media, Page, Profile, Session } from './api';
 import { InstagramSetup, instagramSetupState } from './InstagramSetup';
+import { ContentStudio } from './ContentStudio';
 import './style.css';
 
 const number = new Intl.NumberFormat('ko-KR');
@@ -219,7 +220,7 @@ function App() {
   });
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState('');
-  const [view, setView] = useState<'overview' | 'settings'>('overview');
+  const [view, setView] = useState<'overview' | 'settings' | 'studio'>('overview');
   const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(location.search).get('setup') === 'instagram');
   const [confirm, setConfirm] = useState<Account>();
   const refreshSession = useCallback(async () => {
@@ -263,6 +264,7 @@ function App() {
     <aside className="sidebar"><Brand />
       <nav aria-label="Studio 메뉴">
         <button aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><LayoutDashboard size={19} /> 대시보드</button>
+        <button aria-current={view === 'studio' ? 'page' : undefined} onClick={() => setView('studio')}><Sparkles size={19} /> AI 스튜디오</button>
         <button aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}><Settings size={19} /> 계정 설정</button>
       </nav>
       <button className="logout" disabled={busy} onClick={() => void perform(async () => {
@@ -271,8 +273,8 @@ function App() {
     </aside>
     <main className="workspace">
       <header className="workspace-header">
-        <div><h1>{view === 'overview' ? '대시보드' : '계정 설정'}</h1><p>{view === 'overview' ? 'Instagram 계정과 콘텐츠 성과를 살펴보세요.' : '연결된 Instagram 계정과 인증 상태를 관리하세요.'}</p></div>
-        {view === 'overview' && current && <label className="account-picker"><Instagram size={17} />
+        <div><h1>{view === 'overview' ? '대시보드' : view === 'studio' ? 'AI 스튜디오' : '계정 설정'}</h1><p>{view === 'overview' ? 'Instagram 계정과 콘텐츠 성과를 살펴보세요.' : view === 'studio' ? '기획, 제작, 게시와 성과를 관리하세요.' : '연결된 Instagram 계정과 인증 상태를 관리하세요.'}</p></div>
+        {view !== 'settings' && current && <label className="account-picker"><Instagram size={17} />
           <select aria-label="Instagram 계정" value={current.id} onChange={event => setSelectedId(event.target.value)}>
             {session.accounts.map(account => <option key={account.id} value={account.id}>@{account.username}</option>)}
           </select></label>}
@@ -283,6 +285,7 @@ function App() {
       {view === 'overview' && (current
         ? <AccountContent key={current.id + ':' + current.needsReconnect + ':' + current.expiresAt} account={current} refreshSession={refreshSession} reconnect={ready ? () => start('reconnect', current.id) : openSetup} />
         : <div className="panel empty"><h2>연결된 계정이 없습니다</h2><button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button></div>)}
+      {view === 'studio' && (current ? <ContentStudio key={current.id} account={current} /> : <p className="panel empty">계정 설정에서 Instagram 계정을 먼저 연결해 주세요.</p>)}
       {view === 'settings' && <section className="panel accounts-list" aria-label="연결된 계정">
         {!session.accounts.length && <p>연결된 계정이 없습니다.</p>}
         {session.accounts.map(account => <div className="account-row" key={account.id}>

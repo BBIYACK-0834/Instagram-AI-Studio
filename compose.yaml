@@ -30,6 +30,10 @@ services:
       INSTAGRAM_APP_SECRET: ${INSTAGRAM_APP_SECRET:-}
       INSTAGRAM_REDIRECT_URI: ${INSTAGRAM_REDIRECT_URI:-}
       INSTAGRAM_GRAPH_VERSION: ${INSTAGRAM_GRAPH_VERSION:-v25.0}
+      STUDIO_WORKER_KEY: ${STUDIO_WORKER_KEY:-}
+      STUDIO_PUBLISH_ENABLED: ${STUDIO_PUBLISH_ENABLED:-false}
+      STUDIO_TEXT_RESERVE_MICROUSD: ${STUDIO_TEXT_RESERVE_MICROUSD:-100000}
+      STUDIO_IMAGE_RESERVE_MICROUSD: ${STUDIO_IMAGE_RESERVE_MICROUSD:-250000}
 
   frontend:
     build: ./frontend
@@ -42,6 +46,15 @@ services:
   ai:
     build: ./ai
     restart: unless-stopped
+    environment:
+      STUDIO_WORKER_KEY: ${STUDIO_WORKER_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_TEXT_MODEL: ${OPENAI_TEXT_MODEL:-gpt-4.1-mini}
+      OPENAI_IMAGE_MODEL: ${OPENAI_IMAGE_MODEL:-gpt-image-1}
+      STUDIO_GCS_BUCKET: ${STUDIO_GCS_BUCKET:-}
+    volumes:
+      - studio_media:/var/lib/studio-media
 
 volumes:
   studio_postgres:
+  studio_media:

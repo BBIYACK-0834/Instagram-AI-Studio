@@ -1,0 +1,422 @@
+import { useCallback, useEffect, useState } from 'react';
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, FolderOpen, ImagePlus, Play, Save, Sparkles, Square, TrendingUp } from 'lucide-react';
+import { api, errorMessage } from './api';
+import type { Account } from './api';
+
+const sections = [
+  ['work', '제작 스튜디오', Sparkles], ['trends', '트렌드·경쟁 자료', TrendingUp],
+  ['library', '보관함', FolderOpen], ['calendar', '게시 일정', CalendarClock],
+  ['analysis', '성과·피드백', ChartNoAxesCombined], ['settings', '브랜드·자동 운영', ImagePlus],
+] as const;
+type Section = typeof sections[number][0];
+type Settings = {
+  mode: string; format: string; goal: string; audience: string; categories: string; style: string;
+  font: string; color: string; transition: string; reelRatio: string; subtitles: boolean; pageCount: number;
+  maxPostsDaily: number; everyHours: number; dailyBudgetCents: number; monthlyBudgetCents: number;
+  weights: Record<string, number>; running: boolean; paused: boolean; hasReference: boolean; referenceImage?: string; hasReferenceVideo: boolean; referenceVideo?: string;
+};
+type Scene = { visual: string; script: string; seconds: number };
+type Plan = { title: string; topic: string; hook: string; caption: string; cta: string; hashtags: string[];
+  scenes: Scene[]; sources: string[]; claims: string[]; research?: string };
+type Evidence = { id: string; title: string; url: string; category: string; kind: string; notes: string };
+type Run = { id: string; format: string; mode: string; state: string; title: string | null; error_code: string | null;
+  created_at: string; publish_at: string | null; published_at: string | null; media_id: string | null };
+type Detail = Run & {
+  plan: Plan | null; assets: string[] | null; review: { passed: boolean; issues: string[]; revisePages: number[] } | null;
+  feedback: { summary: string; keep: string[]; experiments: string[]; caveats: string[] } | null;
+  events: { state: string; detail: string | null; occurred_at: string }[];
+  snapshots: { age_hours: number; collected_at: string; metrics: Record<string, { value: number | null; status: string }>;
+    evaluation: { score: number | null; comparablePosts: number; configuredWeightCoverage: number } }[];
+};
+const modes: Record<string, string> = { MANUAL: '수동 · 단계별 승인', SEMI: '반자동 · 게시 전 승인', AUTO: '완전 자동 · 통과 시 게시' };
+const formats: Record<string, string> = { COMIC:'인스타툰', CAROUSEL:'카드뉴스', REEL:'릴스', IMAGE:'단일 이미지', THUMBNAIL:'썸네일' };
+const states: Record<string, string> = {
+  PLAN:'기획 중', APPROVE_PLAN:'기획 승인 대기', RENDER:'소재 제작 중', APPROVE_MEDIA:'소재 승인 대기',
+  REVIEW:'품질 검수 중', REVIEW_REQUIRED:'검토 필요', APPROVE_PUBLISH:'게시 승인 대기', QUEUE_PUBLISH:'예약됨',
+  WAIT_CONTAINER:'Instagram 처리 중', SENDING_PUBLISH:'발행 요청 중', CONFIRM_PUBLISHED:'발행 결과 확인 중',
+  PUBLISH_UNCERTAIN:'발행 확인 필요', PUBLISHED:'게시됨 · 성과 수집 중', COMPLETE:'완료', CANCELLED:'취소됨', FAILED:'실패',
+};
+const kinds: Record<string, string> = {
+  GOOGLE_KR:'한국 검색 트렌드', REFERENCE:'참고 자료', COMPETITOR:'경쟁 계정', POPULAR_REEL:'참고 릴스', VERIFIED_SOURCE:'확인한 사실 출처',
+};
+const metricNames: Record<string, string> = {
+  shares:'공유율', saved:'저장률', follows:'팔로워 전환율', reach:'도달 성과', retention_rate:'시청 유지율', engagement:'좋아요·댓글 참여율',
+};
+const faults: Record<string, string> = {
+  budget_exceeded:'AI 예산이 부족합니다. 브랜드·자동 운영에서 일일·월간 한도를 확인하세요.',
+  worker_not_configured:'서버의 STUDIO_WORKER_KEY 설정이 필요합니다.',
+  openai_not_configured:'서버의 OPENAI_API_KEY 설정이 필요합니다.',
+  openai_request_failed:'OpenAI 요청에 실패했습니다. 키 권한, 모델, 사용 한도를 확인하세요.',
+  publishing_disabled:'서버에서 Instagram 발행을 활성화하고 필요 권한으로 계정을 다시 연결하세요.',
+  invalid_reference_video:'MP4 원본 영상의 형식 또는 크기를 확인해 주세요.',
+  gcs_not_configured:'게시용 Google Cloud Storage 버킷 설정이 필요합니다.',
+  gcs_delivery_failed:'GCS 업로드 또는 서명 URL 발급에 실패했습니다.',
+  run_already_active:'이 계정에 진행 중인 작업이 있습니다. 보관함에서 확인하세요.',
+  weights_must_total_100:'가중치의 합을 100으로 맞춰 주세요.',
+  invalid_brand_color:'브랜드 색상을 6자리 HEX로 입력해 주세요.',
+  invalid_reference_image:'참조 이미지의 형식 또는 크기를 확인해 주세요.',
+  invalid_plan:'제목·캡션 길이 또는 장면 수·노출 시간을 확인해 주세요.',
+  trends_unavailable:'한국 검색 트렌드 피드를 불러올 수 없습니다. 참고 자료는 직접 추가할 수 있습니다.',
+  publish_result_unknown:'Instagram에서 실제 게시 여부를 확인해 주세요. 중복 발행을 막기 위해 자동 재발행을 보류합니다.',
+  media_caption_mismatch:'게시된 콘텐츠의 캡션이 이 작업과 일치하지 않습니다.',
+  container_not_confirmed_unpublished:'Meta가 발행 컨테이너의 실패 또는 만료를 확인한 뒤에만 종료할 수 있습니다.',
+  daily_post_limit:'일일 게시 한도에 도달했습니다. 다음 날 다시 확인합니다.',
+};
+const dateFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle:'short', timeStyle:'short', timeZone:'Asia/Seoul' });
+function date(value?: string | number | null) { return value == null ? '—' : dateFormat.format(new Date(value)); }
+function problem(error: unknown) {
+  const code = error instanceof Error ? error.message : String(error);
+  return faults[code] ?? errorMessage(error);
+}
+function jsonBody(body: unknown): RequestInit {
+  return { headers:{ 'X-Studio-Request':'1', 'Content-Type':'application/json' }, body:JSON.stringify(body) };
+}
+const EMPTY_SOURCE = { title:'', url:'', category:'', kind:'REFERENCE', notes:'' };
+
+export function ContentStudio({ account }: { account: Account }) {
+  const root = '/accounts/' + account.id + '/studio';
+  const [section, setSection] = useState<Section>('work');
+  const [settings, setSettings] = useState<Settings>();
+  const [runs, setRuns] = useState<Run[]>([]);
+  const [selected, setSelected] = useState<string>();
+  const [detail, setDetail] = useState<Detail>();
+  const [audience, setAudience] = useState<Record<string,number>>();
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [usage, setUsage] = useState<Record<string, number>>({});
+  const [sources, setSources] = useState<Evidence[]>([]);
+  const [newSource, setNewSource] = useState(EMPTY_SOURCE);
+  const [evidenceKind, setEvidenceKind] = useState('ALL');
+  const [hasMore, setHasMore] = useState(false);
+  const [moreTarget, setMoreTarget] = useState<HTMLButtonElement | null>(null);
+
+  const refresh = useCallback(async () => {
+    const [next, counters, lastRuns] = await Promise.all([
+      api<Settings>(root + '/settings'), api<Record<string,number>>(root + '/usage'), api<Run[]>(root + '/runs'),
+    ]);
+    setSettings(next); setUsage(counters); setRuns(lastRuns);
+  }, [root]);
+
+  const loadSources = useCallback(async (offset: number) => {
+    const entries = await api<Evidence[]>(root + '/evidence?offset=' + offset);
+    setSources(previous => offset ? [...previous, ...entries.slice(0,20)] : entries.slice(0,20));
+    setHasMore(entries.length > 20);
+  }, [root]);
+
+  useEffect(() => {
+    let active = true;
+    refresh().catch(ex => { if (active) setError(problem(ex)); }).finally(() => { if (active) setLoading(false); });
+    const ticker = window.setInterval(() => {
+      api<Run[]>(root + '/runs').then(value => { if (active) setRuns(value); }).catch(() => {});
+    }, 6000);
+    return () => { active = false; clearInterval(ticker); };
+  }, [refresh, root]);
+
+  useEffect(() => {
+    if (section === 'trends') void loadSources(0).catch(ex => setError(problem(ex)));
+  }, [section, loadSources]);
+
+  useEffect(() => {
+    if (!moreTarget || !hasMore || section !== 'trends') return;
+    let requested = false;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!requested && entry.isIntersecting) {
+        requested = true;
+        void loadSources(sources.length).catch(ex => setError(problem(ex)));
+      }
+    });
+    observer.observe(moreTarget);
+    return () => observer.disconnect();
+  }, [moreTarget, hasMore, section, sources.length, loadSources]);
+
+  useEffect(() => {
+    if (!selected) return;
+    let current = true;
+    const fetchDetail = () => api<Detail>(root + '/runs/' + selected)
+      .then(result => { if (current) setDetail(result); }).catch(ex => { if (current) setError(problem(ex)); });
+    void fetchDetail();
+    const ticker = window.setInterval(fetchDetail, 5000);
+    return () => { current = false; clearInterval(ticker); };
+  }, [selected, root]);
+
+  async function perform(task: () => Promise<void>, message = '') {
+    setWorking(true); setError(''); setNotice('');
+    try { await task(); setNotice(message); } catch (ex) { setError(problem(ex)); } finally { setWorking(false); }
+  }
+
+  function select(id: string) { setDetail(undefined); setSelected(id); setSection('work'); }
+  async function action(id: string, name: string, body: object) {
+    await api<void>(root + '/runs/' + id + '/actions/' + name, { method:'POST', ...jsonBody(body) });
+    setDetail(await api<Detail>(root + '/runs/' + id));
+    await refresh();
+  }
+
+  if (loading) return <p role="status" className="panel empty">AI 스튜디오를 불러오는 중…</p>;
+  return <section className="content-studio">
+    <div className="studio-tabs filters" aria-label="콘텐츠 자동 운영">
+      {sections.map(([key,label,Icon]) => <button key={key} type="button" aria-pressed={section === key}
+        onClick={() => { setSection(key); setError(''); setNotice(''); }}><Icon size={17} />{label}</button>)}
+    </div>
+    <div aria-live="polite">{error && <p className="notice"><CircleAlert size={17} />{error}</p>}{notice && <p className="studio-message">{notice}</p>}</div>
+    {!settings && <button className="button subtle" disabled={working} onClick={() => void perform(refresh)}>다시 불러오기</button>}
+    {settings && section === 'work' && <>
+      <div className="panel studio-panel studio-toolbar">
+        <div><h2>제작 스튜디오</h2><p>{formats[settings.format]} · {modes[settings.mode]}{settings.paused ? ' · 게시 일시 중지' : ''}</p></div>
+        <button className="button primary" disabled={working || account.needsReconnect} onClick={() => void perform(async () => {
+          const result = await api<{id:string}>(root + '/runs', { method:'POST' }); select(result.id); await refresh();
+        }, '새 작업을 대기열에 추가했습니다.')}><Play size={17} /> 이번 작업 시작</button>
+      </div>
+      {selected && (!detail ? <p className="panel empty">작업을 불러오는 중…</p>
+        : <RunView key={detail.id + ':' + detail.state + ':' + JSON.stringify(detail.plan)} root={root} run={detail}
+            working={working} act={(name, body = {}) => void perform(() => action(detail.id, name, body))} />)}
+      {!selected && <RunList runs={runs.slice(0,6)} select={select} />}
+    </>}
+    {settings && section === 'settings' && <SettingsEditor key={account.id} settings={settings} usage={usage} working={working} username={account.username}
+      save={input => void perform(async () => {
+        setSettings(await api<Settings>(root + '/settings', { method:'PUT', ...jsonBody(input) }));
+      }, '운영 설정을 저장했습니다.')}
+      running={enabled => void perform(async () => {
+        await api<void>(root + '/running?enabled=' + enabled, { method:'POST' }); await refresh();
+      }, enabled ? '정기 작업을 시작했습니다.' : '새 정기 작업과 발행을 일시 중지했습니다.')} />}
+    {section === 'trends' && <div className="studio-stack">
+      <div className="panel studio-panel">
+        <div className="studio-toolbar"><div><h2>트렌드·경쟁 자료</h2><p>한국 검색 트렌드와 직접 등록한 레퍼런스를 콘텐츠 기획에 반영합니다.</p></div>
+          <button className="button subtle" disabled={working} onClick={() => void perform(async () => {
+            await api(root + '/evidence/import', { method:'POST' }); await loadSources(0);
+          }, '한국 검색 트렌드를 업데이트했습니다.')}>한국 검색 트렌드 가져오기</button></div>
+        <form className="studio-form" onSubmit={event => { event.preventDefault(); void perform(async () => {
+          await api(root + '/evidence', { method:'POST', ...jsonBody(newSource) });
+          setNewSource(EMPTY_SOURCE); await loadSources(0);
+        }, '참고 자료를 추가했습니다.'); }}>
+          <label>제목<input required maxLength={160} value={newSource.title} onChange={event => setNewSource({...newSource,title:event.target.value})}/></label>
+          <label>출처 주소<input type="url" required value={newSource.url} placeholder="https://" maxLength={1800} onChange={event => setNewSource({...newSource,url:event.target.value})}/></label>
+          <label>카테고리<input maxLength={100} value={newSource.category} onChange={event => setNewSource({...newSource,category:event.target.value})}/></label>
+          <label>자료 유형<select value={newSource.kind} onChange={event => setNewSource({...newSource,kind:event.target.value})}>{Object.entries(kinds).filter(([key]) => key !== 'GOOGLE_KR').map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          <label className="span-all">관찰한 포인트·팩트·직접 확인한 수치<textarea maxLength={1600} value={newSource.notes} onChange={event => setNewSource({...newSource,notes:event.target.value})}/></label>
+          <button className="button primary" disabled={working}>자료 추가</button>
+        </form>
+      </div>
+      <div className="panel studio-panel">
+        <label className="studio-field">자료 유형<select value={evidenceKind} onChange={event => setEvidenceKind(event.target.value)}>
+          <option value="ALL">전체</option>{Object.entries(kinds).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+        </select></label>
+        <ul className="studio-list">{sources.filter(item => evidenceKind === 'ALL' || item.kind === evidenceKind).map(item =>
+          <li key={item.id}><div><a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>
+            <p>{kinds[item.kind]}{item.category && ' · ' + item.category}</p>{item.notes && <p>{item.notes}</p>}</div>
+            <button className="button subtle" type="button" disabled={working} onClick={() => void perform(async () => {
+              await api(root + '/evidence/' + item.id, { method:'DELETE' }); await loadSources(0);
+            })}>삭제</button></li>)}</ul>
+        {hasMore && <button ref={setMoreTarget} className="button subtle" disabled={working} onClick={() => void perform(() => loadSources(sources.length))}>더 불러오기</button>}
+      </div>
+    </div>}
+    {section === 'library' && <RunList runs={runs} select={select} />}
+    {section === 'calendar' && <Calendar runs={runs} select={select} />}
+    {section === 'analysis' && <div className="studio-stack">
+      <section className="panel studio-panel">
+        <div className="studio-toolbar"><div><h2>팔로워 연령대</h2><p>Instagram이 제공한 연령대별 팔로워 집계입니다.</p></div>
+          <button className="button subtle" disabled={working} onClick={() => void perform(async () => {
+            setAudience(await api<Record<string,number>>(root + '/audience'));
+          })}>팔로워 연령 조회</button></div>
+        {audience && (Object.keys(audience).length ? <dl className="studio-list">{Object.entries(audience).map(([age, count]) =>
+          <div className="audience-row" key={age}><dt>{age}세</dt><meter min={0} max={Math.max(1,...Object.values(audience))} value={count} aria-label={age + '세'} /><dd>{count}명</dd></div>
+        )}</dl> : <p>Instagram에서 제공한 연령대별 데이터가 없습니다.</p>)}
+      </section>
+      <RunList runs={runs.filter(run => run.published_at)} select={select}
+        empty="성과를 수집할 게시물이 생기면 이곳에서 확인할 수 있습니다." />
+    </div>}
+  </section>;
+}
+
+function Calendar({ runs, select }: { runs:Run[]; select:(id:string)=>void }) {
+  const day = new Intl.DateTimeFormat('sv-SE', { dateStyle:'short', timeZone:'Asia/Seoul' });
+  const groups = new Map<string,Run[]>();
+  const scheduled = runs.filter(run => run.publish_at || run.published_at);
+  for (const run of scheduled.sort((a,b) => Number(new Date(a.published_at ?? a.publish_at!)) - Number(new Date(b.published_at ?? b.publish_at!)))) {
+    const key = day.format(new Date(run.published_at ?? run.publish_at!));
+    groups.set(key, [...(groups.get(key) ?? []),run]);
+  }
+  return <div className="studio-stack">
+    {!groups.size && <p className="panel studio-panel">현재 예약하거나 발행한 콘텐츠가 없습니다.</p>}
+    {[...groups].map(([key,items]) => <section key={key}><h3>{key} (KST)</h3><RunList runs={items} select={select} /></section>)}
+  </div>;
+}
+
+function RunList({ runs, select, empty = '아직 작업이 없습니다.' }: { runs: Run[]; select: (id:string) => void; empty?:string }) {
+  return <div className="panel studio-panel">
+    {!runs.length ? <p>{empty}</p> : <ul className="studio-list">{runs.map(run => <li key={run.id}>
+      <div><strong>{run.title ?? formats[run.format] + ' 작업'}</strong>
+        <p>{states[run.state] ?? run.state} · {date(run.published_at ?? run.publish_at ?? run.created_at)}</p></div>
+      <button type="button" className="button subtle" onClick={() => select(run.id)}>열기</button>
+    </li>)}</ul>}
+  </div>;
+}
+
+function SettingsEditor({ settings, usage, working, username, save, running }: {
+  settings: Settings; usage: Record<string, number>; working:boolean; username:string; save:(input:Settings)=>void; running:(enabled:boolean)=>void;
+}) {
+  const [form, setForm] = useState(settings);
+  const [assetError, setAssetError] = useState('');
+  const update = <K extends keyof Settings,>(key:K, value:Settings[K]) => setForm(previous => ({...previous,[key]:value}));
+  const us = (value = 0) => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' }).format(value / 1_000_000);
+
+  function reference(file?: File, video = false) {
+    if (!file) return;
+    const types = video ? ['video/mp4'] : ['image/png','image/jpeg','image/webp'];
+    if (file.size > (video ? 3_000_000 : 1_000_000) || !types.includes(file.type)) {
+      setAssetError(video ? '3MB 이하 MP4 파일을 선택해 주세요.' : 'PNG, JPEG, WebP 파일을 1MB 이하로 선택해 주세요.'); return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      update(video ? 'referenceVideo' : 'referenceImage', String(reader.result).split(',')[1]);
+      setAssetError('');
+    };
+    reader.onerror = () => setAssetError('참조 이미지를 읽지 못했습니다.');
+    reader.readAsDataURL(file);
+  }
+
+  return <div className="studio-stack">
+    <section className="panel studio-panel studio-toolbar">
+      <div><h2>자동 운영</h2><p>{settings.running ? '정기 작업 실행 중' : settings.paused ? '정기 작업과 게시 중지 상태' : '정기 작업 대기'} · {modes[settings.mode]}</p>
+        <p>추정 예산 차감 {us(usage.daily_reserved)} 오늘 · {us(usage.monthly_reserved)} 이번 달 · 생성 이미지 {usage.monthly_images ?? 0}장</p></div>
+      <div className="studio-actions">
+        <button className="button primary" disabled={working || settings.running} onClick={() => running(true)}><Play size={15} /> 정기 운영 시작</button>
+        <button className="button subtle" disabled={working || settings.paused} onClick={() => running(false)}><Square size={15} /> 긴급 중지</button>
+      </div>
+    </section>
+    <form className="panel studio-panel studio-form" onSubmit={event => { event.preventDefault(); save(form); }}>
+      <h2 className="span-all">콘텐츠 설정</h2>
+      <label>운영 모드<select value={form.mode} onChange={event => update('mode',event.target.value)}>
+        {Object.entries(modes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      <label>콘텐츠 형식<select value={form.format} onChange={event => update('format',event.target.value)}>
+        {Object.entries(formats).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      <label>운영 목표<input maxLength={350} value={form.goal} onChange={event => update('goal',event.target.value)} /></label>
+      <label>타깃<input maxLength={350} value={form.audience} onChange={event => update('audience',event.target.value)} /></label>
+      <label className="span-all">콘텐츠 카테고리<input maxLength={350} value={form.categories} onChange={event => update('categories',event.target.value)} /></label>
+      <label className="span-all">캐릭터, 그림체, 제작 규칙<textarea rows={4} maxLength={3500} value={form.style} onChange={event => update('style',event.target.value)} /></label>
+      {username.toLowerCase() === 'yagi_bbi' && <button type="button" className="button subtle" onClick={() => setForm(previous => ({
+        ...previous, audience:'대학생과 사회초년생', categories:'진로, 취업, 대학생활, 아르바이트',
+        style:'동그란 연노란 병아리, 정수리 오른쪽 두 가닥 깃털, 작은 검정 세로 타원 눈 두 개, 주황색 웃는 부리, 굵은 검정 윤곽선, 연보라색 상의와 아이보리 앞치마. B급 개그와 짧은 첫 컷 훅. 돈다발, 반짝이, 페이지 번호 금지. 상세 정보가 있는 경우 캡션에서 안내.',
+      }))}>삐야기 설정 채우기</button>}
+      <label>브랜드 색상<input type="color" value={form.color} onChange={event => update('color',event.target.value)} /></label>
+      <label>글꼴<select value={form.font} onChange={event => update('font',event.target.value)}><option value="NOTO">Noto Sans</option><option value="SERIF">Noto Serif</option></select></label>
+      <label>캐릭터 참조 이미지<input type="file" accept="image/png,image/jpeg,image/webp" onChange={event => reference(event.target.files?.[0])} /></label>
+      {(form.referenceImage || (form.referenceImage === undefined && settings.hasReference)) && <button type="button" className="button subtle" onClick={() => update('referenceImage','')}>참조 이미지 지우기</button>}
+      {assetError && <p className="notice span-all">{assetError}</p>}
+      <label>릴스 비율<select value={form.reelRatio} onChange={event => update('reelRatio',event.target.value)}>
+        <option>9:16</option><option>4:5</option><option>1:1</option></select></label>
+      <label>릴스 도입부 영상 (MP4 3MB 이하)<input type="file" accept="video/mp4" onChange={event => reference(event.target.files?.[0], true)} /></label>
+      {(form.referenceVideo || (form.referenceVideo === undefined && settings.hasReferenceVideo)) && <button type="button" className="button subtle" onClick={() => update('referenceVideo','')}>도입부 영상 지우기</button>}
+      <label>릴스 전환 효과<select value={form.transition} onChange={event => update('transition',event.target.value)}><option value="CUT">컷 전환</option><option value="FADE">페이드</option></select></label>
+      <label className="checkbox"><input type="checkbox" checked={form.subtitles} onChange={event => update('subtitles',event.target.checked)} /> 페이지 대사·릴스 자막 표시</label>
+      {([['pageCount','페이지·장면 수',2,8],['everyHours','정기 실행 간격(시간)',1,168],['maxPostsDaily','하루 최대 게시물',1,25],
+        ['dailyBudgetCents','일일 AI 예산(USD 센트)',0,100000],['monthlyBudgetCents','월간 AI 예산(USD 센트)',0,1000000]] as const).map(([key,label,min,max]) =>
+        <label key={key}>{label}<input type="number" min={min} max={max} required value={form[key]} onChange={event => update(key,Number(event.target.value))} /></label>)}
+      <p className="span-all">100센트는 1달러입니다. 예산 0은 AI 호출을 중지합니다. 실제 청구액은 OpenAI 사용량에서 확인하세요.</p>
+      <h3 className="span-all">성과 평가 가중치</h3>
+      {Object.entries(metricNames).map(([key,label]) => <label key={key}>{label}<input type="number" min={0} max={100} required
+        value={form.weights[key]} onChange={event => update('weights',{...form.weights,[key]:Number(event.target.value)})} /></label>)}
+      <button className="button primary" disabled={working}><Save size={16} /> 설정 저장</button>
+    </form>
+  </div>;
+}
+
+function RunView({ root, run, working, act }: {
+  root:string; run:Detail; working:boolean; act:(name:string,body?:object)=>void;
+}) {
+  const [edited, setEdited] = useState(run.plan);
+  const [schedule, setSchedule] = useState('');
+  const [mediaId, setMediaId] = useState('');
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [pages, setPages] = useState<number[]>([]);
+  const canRevise = ['APPROVE_MEDIA','REVIEW_REQUIRED','APPROVE_PUBLISH'].includes(run.state);
+  const canCancel = !run.media_id && ['PLAN','APPROVE_PLAN','RENDER','APPROVE_MEDIA','REVIEW','REVIEW_REQUIRED','APPROVE_PUBLISH','QUEUE_PUBLISH','WAIT_CONTAINER','FAILED'].includes(run.state);
+  const canPublish = ['APPROVE_PUBLISH','REVIEW_REQUIRED'].includes(run.state);
+  const revising = (index:number) => setPages(previous => previous.includes(index) ? previous.filter(page => page !== index) : [...previous,index]);
+  return <article className="studio-stack">
+    <div className="panel studio-panel studio-toolbar">
+      <div><h2>{run.plan?.title ?? formats[run.format]}</h2><p>{states[run.state] ?? run.state}{run.published_at ? ' · ' + date(run.published_at) : ''}</p>
+        {run.error_code && <p className="notice" role="status">{faults[run.error_code] ?? run.error_code}</p>}</div>
+      <div className="studio-actions">
+        {run.state === 'FAILED' && <button type="button" className="button primary" disabled={working} onClick={() => act('retry')}>재시도</button>}
+        {canCancel && <button type="button" className="button subtle" disabled={working} onClick={() => act('cancel')}>작업 취소</button>}
+      </div>
+    </div>
+    {run.plan && <section className="panel studio-panel">
+      <h3>기획안</h3>
+      {run.state === 'APPROVE_PLAN' && edited ? <form className="studio-form" onSubmit={event => {
+        event.preventDefault(); act('approve-plan',{plan:edited});
+      }}>
+        {([['title','제목'],['topic','주제'],['hook','훅'],['cta','CTA']] as const).map(([key,label]) => <label key={key}>{label}
+          <input value={edited[key]} onChange={event => setEdited({...edited,[key]:event.target.value})}/></label>)}
+        <label className="span-all">캡션<textarea value={edited.caption} onChange={event => setEdited({...edited,caption:event.target.value})}/></label>
+        <label className="span-all">해시태그<input value={edited.hashtags.join(' ')} onChange={event => setEdited({...edited,hashtags:event.target.value.split(' ')})} /></label>
+        {edited.scenes.map((scene,index) => <fieldset key={index} className="span-all">
+          <legend>장면 {index+1}</legend>
+          {([['visual','그림 지시'],['script','대사']] as const).map(([key,label]) => <label key={key}>{label}<textarea value={scene[key]} onChange={event =>
+            setEdited({...edited,scenes:edited.scenes.map((item,i) => i === index ? {...item,[key]:event.target.value} : item)})}/></label>)}
+          <label>노출 시간(초)<input type="number" min={2} max={12} value={scene.seconds} onChange={event =>
+            setEdited({...edited,scenes:edited.scenes.map((item,i) => i === index ? {...item,seconds:Number(event.target.value)} : item)})}/></label>
+        </fieldset>)}
+        <button className="button primary" disabled={working}>기획 승인 및 제작</button>
+      </form> : <><p><strong>{run.plan.hook}</strong></p><p>{run.plan.caption}</p><p>{run.plan.cta}</p><p>{run.plan.hashtags.join(' ')}</p>
+        <ol className="scene-list">{run.plan.scenes.map((scene,index) => <li key={index}>{scene.script} <small>{scene.seconds}초</small></li>)}</ol></>}
+      {run.plan.research && <><h4>기획 근거</h4><p>{run.plan.research}</p></>}
+      {!!run.plan.sources.length && <><h4>참고 출처</h4><ul>{run.plan.sources.map((source,index) => <li key={index}>{source}</li>)}</ul></>}
+    </section>}
+    {!!run.assets?.length && <section className="panel studio-panel">
+      <h3>제작 결과</h3>
+      <div className="studio-assets">{run.assets.map(file => {
+        const url = root + '/runs/' + run.id + '/assets/' + file;
+        const page = Number(file.match(/page-(\d)/)?.[1]);
+        return <div key={file}><div className={'studio-preview' + (file.endsWith('.mp4') ? ' studio-reel' : '')}>
+          {file.endsWith('.mp4') ? <video src={'/api'+url} controls playsInline preload="metadata" />
+            : <img src={'/api'+url} alt={file} loading="lazy" />}
+        </div><div className="studio-actions">
+          <a href={'/api'+url} download={file}>다운로드</a>
+          {canRevise && page > 0 && <label className="checkbox"><input type="checkbox" checked={pages.includes(page)} onChange={() => revising(page)} />재생성</label>}
+        </div></div>;
+      })}</div>
+      <div className="studio-actions">
+        {canRevise && <button type="button" className="button subtle" disabled={working || !pages.length} onClick={() => act('revise',{pages})}>선택한 페이지 재생성</button>}
+        {run.state === 'APPROVE_MEDIA' && <button type="button" className="button primary" disabled={working} onClick={() => act('approve-media')}>소재 승인 및 검수</button>}
+      </div>
+    </section>}
+    {run.review && <section className="panel studio-panel"><h3>품질 검수 · {run.review.passed ? '통과' : '검토 필요'}</h3>
+      <ul>{run.review.issues.map((issue,index) => <li key={index}>{issue}</li>)}</ul>
+      {!!run.review.revisePages.length && <p>추천 수정 페이지 {run.review.revisePages.join(', ')}</p>}
+    </section>}
+    {canPublish && <form className="panel studio-panel studio-form" onSubmit={event => {
+      event.preventDefault();
+      act('approve-publish',{publishAt:schedule ? new Date(schedule).toISOString() : null,acknowledgeReview:acknowledged});
+    }}>
+      <h3 className="span-all">{run.format === 'THUMBNAIL' ? '다운로드용 썸네일 확정' : 'Instagram 발행 승인'}</h3>
+      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)<input type="datetime-local" value={schedule} onChange={event => setSchedule(event.target.value)} /></label>}
+      {run.state === 'REVIEW_REQUIRED' && <label className="checkbox span-all"><input type="checkbox" checked={acknowledged}
+        onChange={event => setAcknowledged(event.target.checked)} />검수 결과를 직접 확인했습니다.</label>}
+      <button className="button primary" disabled={working || (run.state === 'REVIEW_REQUIRED' && !acknowledged)}>
+        {run.format === 'THUMBNAIL' ? '제작 완료' : schedule ? '예약 승인' : '지금 게시 승인'}
+      </button>
+    </form>}
+    {run.state === 'PUBLISH_UNCERTAIN' && <form className="panel studio-panel studio-form" onSubmit={event => {
+      event.preventDefault(); act('reconcile',{mediaId});
+    }}><label>실제로 게시된 Instagram 미디어 ID<input required inputMode="numeric" pattern="[0-9]+" value={mediaId} onChange={event => setMediaId(event.target.value)} /></label>
+      <button className="button subtle" disabled={working}>게시 결과 확인</button>
+      <button type="button" className="button subtle" disabled={working} onClick={() => act('dismiss-unpublished')}>Meta 실패·만료 확인 후 종료</button></form>}
+    {!!run.snapshots.length && <section className="panel studio-panel"><h3>게시 후 성과</h3>
+      <div className="studio-snapshots">{run.snapshots.map(snapshot => <div key={snapshot.age_hours}><h4>{snapshot.age_hours === 168 ? '7일' : snapshot.age_hours + '시간'}</h4>
+        <p>{date(snapshot.collected_at)} · 비교 표본 {snapshot.evaluation.comparablePosts}개</p>
+        <p>평가 {snapshot.evaluation.score ?? '표본 부족'} · 가중치 적용 {snapshot.evaluation.configuredWeightCoverage}%</p>
+        <dl>{Object.entries(snapshot.metrics).map(([key,metric]) => <div key={key}><dt>{metricNames[key] ?? key}</dt>
+          <dd>{metric.status === 'available' ? metric.value : metric.status === 'unsupported' ? '미지원' : '값 없음'}</dd></div>)}</dl>
+      </div>)}</div>
+    </section>}
+    {run.feedback && <section className="panel studio-panel"><h3>다음 콘텐츠 피드백</h3><p>{run.feedback.summary}</p>
+      {([['keep','유지할 점'],['experiments','다음 실험'],['caveats','해석 범위']] as const).map(([key,label]) => <div key={key}>
+        <h4>{label}</h4><ul>{run.feedback?.[key].map((item,index) => <li key={index}>{item}</li>)}</ul></div>)}
+    </section>}
+    <details className="panel studio-panel"><summary>실행 기록</summary><ul className="studio-list">{run.events.map((event,index) =>
+      <li key={index}><span>{states[event.state] ?? event.state}{event.detail && ' · ' + event.detail}</span><time>{date(event.occurred_at)}</time></li>)}</ul></details>
+  </article>;
+}
