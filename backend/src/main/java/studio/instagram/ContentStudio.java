@@ -27,6 +27,8 @@ class ContentStudio {
     final ObjectMapper json;
     private final Accounts accounts;
     private final ContentWorkerClient worker;
+    @org.springframework.beans.factory.annotation.Value("${studio.legacy-ai.enabled:false}")
+    private boolean legacyAi;
 
     ContentStudio(JdbcTemplate db, TransactionTemplate tx, ObjectMapper json, Accounts accounts, ContentWorkerClient worker) {
         this.db = db;
@@ -90,7 +92,7 @@ class ContentStudio {
         own(owner, account);
         tx.executeWithoutResult(status -> {
             ObjectNode settings = config(owner, account, true);
-            settings.put("running", enabled);
+            settings.put("running", enabled && legacyAi);
             settings.put("paused", !enabled);
             db.update("UPDATE studio_automation SET config=?::jsonb, next_run_at=? WHERE owner_id=? AND account_id=?",
                     settings.toString(), enabled ? now() : null, owner, account);
@@ -145,6 +147,7 @@ class ContentStudio {
     }
 
     UUID create(UUID owner, String account) {
+        if (!legacyAi) throw bad("work_import_required");
         own(owner, account);
         return tx.execute(status -> enqueue(owner, account, config(owner, account, true)));
     }
@@ -177,7 +180,7 @@ class ContentStudio {
     List<Map<String, Object>> runs(UUID owner, String account) {
         own(owner, account);
         return db.queryForList("""
-                SELECT id,format,mode,state,plan->>'title' AS title,created_at,publish_at,published_at,media_id,error_code
+                SELECT id,format,mode,state,source,plan->>'title' AS title,created_at,publish_at,published_at,media_id,error_code
                  FROM studio_runs WHERE owner_id=? AND account_id=? ORDER BY created_at DESC LIMIT 40
                 """, owner, account);
     }
@@ -238,13 +241,17 @@ class ContentStudio {
                     transition(id, current, "RENDER", now(), null);
                 }
                 case "approve-publish" -> {
-                    requireState(current, "APPROVE_PUBLISH", "REVIEW_REQUIRED");
+                    requireState(current, "APPROVE_PUBLISH", "REVIEW_REQUIRED", "WORK_DRAFT");
                     if (current.equals("REVIEW_REQUIRED") && !body.path("acknowledgeReview").asBoolean()) {
                         throw bad("review_acknowledgement_required");
                     }
                     if ("THUMBNAIL".equals(run.get("format"))) {
                         transition(id, current, "COMPLETE", null, null);
                         return;
+                    }
+                    boolean workDraft = current.equals("WORK_DRAFT");
+                    if (workDraft && body.path("publishAt").asText().isBlank()) {
+                        throw bad("publish_time_required");
                     }
                     OffsetDateTime at = now();
                     if (body.hasNonNull("publishAt") && !body.path("publishAt").asText().isBlank()) {
@@ -253,7 +260,7 @@ class ContentStudio {
                         } catch (DateTimeException ex) {
                             throw bad("invalid_publish_time");
                         }
-                        if (at.isBefore(now().minusMinutes(1)) || at.isAfter(now().plusDays(90))) throw bad("invalid_publish_time");
+                        if ((workDraft ? !at.isAfter(now()) : at.isBefore(now().minusMinutes(1))) || at.isAfter(now().plusDays(90))) throw bad("invalid_publish_time");
                     }
                     db.update("UPDATE studio_runs SET publish_at=? WHERE id=?", at, id);
                     transition(id, current, "QUEUE_PUBLISH", at, null);
@@ -267,7 +274,7 @@ class ContentStudio {
                 }
                 case "cancel" -> {
                     if (run.get("media_id") != null || !Set.of("PLAN", "APPROVE_PLAN", "RENDER", "APPROVE_MEDIA", "REVIEW", "REVIEW_REQUIRED",
-                            "APPROVE_PUBLISH", "QUEUE_PUBLISH", "WAIT_CONTAINER", "FAILED").contains(current)) {
+                            "APPROVE_PUBLISH", "QUEUE_PUBLISH", "WAIT_CONTAINER", "FAILED", "WORK_DRAFT").contains(current)) {
                         throw bad("invalid_run_state");
                     }
                     transition(id, current, "CANCELLED", null, null);
@@ -374,7 +381,7 @@ class ContentStudio {
 
     private Map<String, Object> row(UUID id, UUID owner, String account) {
         var rows = db.queryForList("""
-                SELECT id,state,format,mode,plan::text,assets::text,review::text,feedback::text,media_id,container_id,
+                SELECT id,state,format,mode,source,plan::text,assets::text,review::text,feedback::text,media_id,container_id,
                        publish_at,published_at,created_at,finished_at,error_code,retry_stage,revision
                  FROM studio_runs WHERE id=? AND owner_id=? AND account_id=?
                 """, id, owner, account);

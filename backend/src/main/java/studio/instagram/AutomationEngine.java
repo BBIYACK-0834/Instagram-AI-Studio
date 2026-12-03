@@ -24,11 +24,14 @@ class AutomationEngine {
     private final Accounts accounts;
     private final InstagramClient instagram;
     private final boolean publishEnabled;
+    private final WorkDrafts drafts;
+    @Value("${studio.legacy-ai.enabled:false}")
+    private boolean legacyAi;
     private final long textCost;
     private final long imageCost;
 
     AutomationEngine(ContentStudio studio, ContentWorkerClient worker, InstagramData data, Accounts accounts,
-            InstagramClient instagram, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
+            InstagramClient instagram, WorkDrafts drafts, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
             @Value("${STUDIO_TEXT_RESERVE_MICROUSD:100000}") long textCost,
             @Value("${STUDIO_IMAGE_RESERVE_MICROUSD:250000}") long imageCost) {
         if (textCost <= 0 || imageCost <= 0 || textCost > 100_000_000 || imageCost > 100_000_000) {
@@ -39,6 +42,7 @@ class AutomationEngine {
         this.data = data;
         this.accounts = accounts;
         this.instagram = instagram;
+        this.drafts = drafts;
         this.publishEnabled = publishEnabled;
         this.textCost = textCost;
         this.imageCost = imageCost;
@@ -46,10 +50,14 @@ class AutomationEngine {
 
     @Scheduled(fixedDelayString = "PT10S", initialDelayString = "${studio.automation.initial-delay:PT5S}")
     void tick() {
-        queueRecurring();
+        if (legacyAi) queueRecurring();
         Job job = claim();
         if (job == null) return;
         try {
+            if (!legacyAi && Set.of("PLAN", "RENDER", "REVIEW").contains(job.state())) {
+                studio.transition(job.id(), job.state(), "FAILED", null, "work_import_required");
+                return;
+            }
             switch (job.state()) {
                 case "PLAN" -> plan(job);
                 case "RENDER" -> render(job);
@@ -115,7 +123,7 @@ class AutomationEngine {
 
     private Job job(ResultSet rs) throws SQLException {
         return new Job(rs.getObject("id", UUID.class), rs.getObject("owner_id", UUID.class), rs.getString("account_id"),
-                rs.getString("format"), rs.getString("mode"), rs.getString("state"), studio.read(rs.getString("brand")),
+                rs.getString("format"), rs.getString("mode"), rs.getString("state"), rs.getString("source"), studio.read(rs.getString("brand")),
                 studio.read(rs.getString("evidence")), studio.read(rs.getString("history")), studio.read(rs.getString("plan")),
                 studio.read(rs.getString("assets")), studio.read(rs.getString("selected_pages")), rs.getString("container_id"),
                 rs.getString("media_id"), rs.getObject("published_at", OffsetDateTime.class), rs.getInt("snapshot_index"),
@@ -192,6 +200,7 @@ class AutomationEngine {
     }
 
     static String caption(JsonNode plan) {
+        if (!plan.has("cta")) return plan.path("caption").asText();
         StringJoiner tags = new StringJoiner(" ");
         for (JsonNode item : plan.path("hashtags")) {
             String tag = item.asText().replaceFirst("^#", "");
@@ -274,7 +283,8 @@ class AutomationEngine {
                     "media_type", "REELS", "video_url", worker.delivery(job.id(), "reel.mp4"),
                     "caption", caption, "share_to_feed", "true"), token);
             case "IMAGE" -> instagram.createContainer(job.account(), Map.of(
-                    "image_url", worker.delivery(job.id(), "page-1.jpg"), "caption", caption), token);
+                    "image_url", "WORK".equals(job.source()) ? worker.delivery(job.id(), "page-1.jpg", drafts.image(job.id()))
+                            : worker.delivery(job.id(), "page-1.jpg"), "caption", caption), token);
             case "CAROUSEL", "COMIC" -> {
                 var children = new ArrayList<String>();
                 for (JsonNode asset : job.assets()) {
@@ -399,7 +409,7 @@ class AutomationEngine {
                 INSERT INTO studio_snapshots(run_id,age_hours,metrics,evaluation) VALUES (?,?,?::jsonb,?::jsonb)
                 ON CONFLICT(run_id,age_hours) DO NOTHING
                 """, job.id(), age, metrics.toString(), evaluation.toString());
-        if (age >= 24) {
+        if (age >= 24 && legacyAi && !"WORK".equals(job.source())) {
             try {
                 long usage = reserve(job, textCost);
                 ObjectNode payload = payload(job);
@@ -505,7 +515,7 @@ class AutomationEngine {
         }
     }
 
-    private record Job(UUID id, UUID owner, String account, String format, String mode, String state,
+    private record Job(UUID id, UUID owner, String account, String format, String mode, String state, String source,
                        JsonNode brand, JsonNode evidence, JsonNode history, JsonNode plan, JsonNode assets,
                        JsonNode pages, String container, String media, OffsetDateTime posted, int snapshotIndex,
                        int attempts, int revision) {}

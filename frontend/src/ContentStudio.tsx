@@ -4,9 +4,9 @@ import { api, errorMessage } from './api';
 import type { Account } from './api';
 
 const sections = [
-  ['work', '제작 스튜디오', Sparkles], ['trends', '트렌드·경쟁 자료', TrendingUp],
+  ['work', '초안함', Sparkles], ['trends', '트렌드·경쟁 자료', TrendingUp],
   ['library', '보관함', FolderOpen], ['calendar', '게시 일정', CalendarClock],
-  ['analysis', '성과·피드백', ChartNoAxesCombined], ['settings', '브랜드·자동 운영', ImagePlus],
+  ['analysis', '성과·피드백', ChartNoAxesCombined], ['settings', '게시 설정', ImagePlus],
 ] as const;
 type Section = typeof sections[number][0];
 type Settings = {
@@ -19,7 +19,7 @@ type Scene = { visual: string; script: string; seconds: number };
 type Plan = { title: string; topic: string; hook: string; caption: string; cta: string; hashtags: string[];
   scenes: Scene[]; sources: string[]; claims: string[]; research?: string };
 type Evidence = { id: string; title: string; url: string; category: string; kind: string; notes: string };
-type Run = { id: string; format: string; mode: string; state: string; title: string | null; error_code: string | null;
+type Run = { id: string; source?: string; format: string; mode: string; state: string; title: string | null; error_code: string | null;
   created_at: string; publish_at: string | null; published_at: string | null; media_id: string | null };
 type Detail = Run & {
   plan: Plan | null; assets: string[] | null; review: { passed: boolean; issues: string[]; revisePages: number[] } | null;
@@ -31,6 +31,7 @@ type Detail = Run & {
 const modes: Record<string, string> = { MANUAL: '수동 · 단계별 승인', SEMI: '반자동 · 게시 전 승인', AUTO: '완전 자동 · 통과 시 게시' };
 const formats: Record<string, string> = { COMIC:'인스타툰', CAROUSEL:'카드뉴스', REEL:'릴스', IMAGE:'단일 이미지', THUMBNAIL:'썸네일' };
 const states: Record<string, string> = {
+  WORK_DRAFT:'Work 초안 · 승인 전',
   PLAN:'기획 중', APPROVE_PLAN:'기획 승인 대기', RENDER:'소재 제작 중', APPROVE_MEDIA:'소재 승인 대기',
   REVIEW:'품질 검수 중', REVIEW_REQUIRED:'검토 필요', APPROVE_PUBLISH:'게시 승인 대기', QUEUE_PUBLISH:'예약됨',
   WAIT_CONTAINER:'Instagram 처리 중', SENDING_PUBLISH:'발행 요청 중', CONFIRM_PUBLISHED:'발행 결과 확인 중',
@@ -43,6 +44,11 @@ const metricNames: Record<string, string> = {
   shares:'공유율', saved:'저장률', follows:'팔로워 전환율', reach:'도달 성과', retention_rate:'시청 유지율', engagement:'좋아요·댓글 참여율',
 };
 const faults: Record<string, string> = {
+  work_import_required:'ChatGPT Work에서 콘텐츠를 만든 뒤 초안함으로 보내 주세요.',
+  invalid_work_image:'PNG, JPEG, WebP 이미지 한 장을 확인해 주세요.',
+  invalid_work_caption:'2,200자 이내의 캡션을 입력해 주세요.',
+  publish_time_required:'발행할 날짜와 시간을 선택해 주세요.',
+  invalid_publish_time:'지금부터 90일 이내의 미래 시간을 선택해 주세요.',
   budget_exceeded:'AI 예산이 부족합니다. 브랜드·자동 운영에서 일일·월간 한도를 확인하세요.',
   worker_not_configured:'서버의 STUDIO_WORKER_KEY 설정이 필요합니다.',
   openai_not_configured:'서버의 OPENAI_API_KEY 설정이 필요합니다.',
@@ -85,7 +91,9 @@ export function ContentStudio({ account }: { account: Account }) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [usage, setUsage] = useState<Record<string, number>>({});
+  const [workCode, setWorkCode] = useState<{code:string;expiresAt:string}>();
+  const [selectedImage, setSelectedImage] = useState<File>();
+  const [draftCaption, setDraftCaption] = useState('');
   const [sources, setSources] = useState<Evidence[]>([]);
   const [newSource, setNewSource] = useState(EMPTY_SOURCE);
   const [evidenceKind, setEvidenceKind] = useState('ALL');
@@ -93,10 +101,8 @@ export function ContentStudio({ account }: { account: Account }) {
   const [moreTarget, setMoreTarget] = useState<HTMLButtonElement | null>(null);
 
   const refresh = useCallback(async () => {
-    const [next, counters, lastRuns] = await Promise.all([
-      api<Settings>(root + '/settings'), api<Record<string,number>>(root + '/usage'), api<Run[]>(root + '/runs'),
-    ]);
-    setSettings(next); setUsage(counters); setRuns(lastRuns);
+    const [next, lastRuns] = await Promise.all([api<Settings>(root + '/settings'), api<Run[]>(root + '/runs')]);
+    setSettings(next); setRuns(lastRuns);
   }, [root]);
 
   const loadSources = useCallback(async (offset: number) => {
@@ -162,24 +168,58 @@ export function ContentStudio({ account }: { account: Account }) {
     <div aria-live="polite">{error && <p className="notice"><CircleAlert size={17} />{error}</p>}{notice && <p className="studio-message">{notice}</p>}</div>
     {!settings && <button className="button subtle" disabled={working} onClick={() => void perform(refresh)}>다시 불러오기</button>}
     {settings && section === 'work' && <>
-      <div className="panel studio-panel studio-toolbar">
-        <div><h2>제작 스튜디오</h2><p>{formats[settings.format]} · {modes[settings.mode]}{settings.paused ? ' · 게시 일시 중지' : ''}</p></div>
-        <button className="button primary" disabled={working || account.needsReconnect} onClick={() => void perform(async () => {
-          const result = await api<{id:string}>(root + '/runs', { method:'POST' }); select(result.id); await refresh();
-        }, '새 작업을 대기열에 추가했습니다.')}><Play size={17} /> 이번 작업 시작</button>
-      </div>
+      <section className="panel studio-panel">
+        <div className="studio-toolbar">
+          <div><h2>Work 초안함 · @{account.username}</h2><p>Work에서 보낸 이미지는 여기에서 확인하고 게시 시간을 선택합니다.</p></div>
+          <button type="button" className="button subtle" disabled={working} onClick={() => void perform(refresh)}>초안 새로고침</button>
+        </div>
+        <div className="studio-actions">
+          <button type="button" className="button primary" disabled={working} onClick={() => void perform(async () => {
+            setWorkCode(await api(root + '/work-code', { method:'POST' }));
+          })}>Work 전송 코드 발급</button>
+          {workCode && <button type="button" className="button subtle" onClick={() => void perform(async () => {
+            await navigator.clipboard.writeText(workCode.code);
+          }, '코드를 복사했습니다.')}>코드 복사</button>}
+        </div>
+        {workCode && <p><code>{workCode.code}</code> · {date(workCode.expiresAt)} 만료 · 초안 한 건에 사용</p>}
+        <details>
+          <summary>MCP 연결 없이 직접 파일 선택</summary>
+          <form className="studio-form" onSubmit={event => {
+            event.preventDefault();
+            if (!selectedImage) return;
+            void perform(async () => {
+              if (selectedImage.size > 4 * 1024 * 1024) throw new Error('invalid_work_image');
+              const image = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+                reader.onerror = () => reject(new Error('invalid_work_image'));
+                reader.readAsDataURL(selectedImage);
+              });
+              const saved = await api<{draftId:string}>(root + '/work-drafts', {
+                method:'POST', ...jsonBody({image, caption:draftCaption}),
+              });
+              setSelectedImage(undefined); setDraftCaption(''); select(saved.draftId); await refresh();
+            }, '이미지와 캡션을 초안에 저장했습니다.');
+          }}>
+            <label>Work 이미지 · 4MiB 이하<input type="file" required accept="image/png,image/jpeg,image/webp"
+              onChange={event => setSelectedImage(event.target.files?.[0])}/></label>
+            <label className="span-all">캡션<textarea required maxLength={2200} value={draftCaption} onChange={event => setDraftCaption(event.target.value)} /></label>
+            <button className="button subtle" disabled={working || !selectedImage}>초안 저장</button>
+          </form>
+        </details>
+      </section>
       {selected && (!detail ? <p className="panel empty">작업을 불러오는 중…</p>
         : <RunView key={detail.id + ':' + detail.state + ':' + JSON.stringify(detail.plan)} root={root} run={detail}
             working={working} act={(name, body = {}) => void perform(() => action(detail.id, name, body))} />)}
-      {!selected && <RunList runs={runs.slice(0,6)} select={select} />}
+      {!selected && <RunList runs={runs.filter(run => run.state === 'WORK_DRAFT')} select={select} empty="아직 받은 초안이 없습니다." />}
     </>}
-    {settings && section === 'settings' && <SettingsEditor key={account.id} settings={settings} usage={usage} working={working} username={account.username}
+    {settings && section === 'settings' && <SettingsEditor key={account.id} settings={settings} working={working} username={account.username}
       save={input => void perform(async () => {
         setSettings(await api<Settings>(root + '/settings', { method:'PUT', ...jsonBody(input) }));
       }, '운영 설정을 저장했습니다.')}
       running={enabled => void perform(async () => {
         await api<void>(root + '/running?enabled=' + enabled, { method:'POST' }); await refresh();
-      }, enabled ? '정기 작업을 시작했습니다.' : '새 정기 작업과 발행을 일시 중지했습니다.')} />}
+      }, enabled ? '예정된 게시를 재개했습니다.' : '예정된 게시를 일시 중지했습니다.')} />}
     {section === 'trends' && <div className="studio-stack">
       <div className="panel studio-panel">
         <div className="studio-toolbar"><div><h2>트렌드·경쟁 자료</h2><p>한국 검색 트렌드와 직접 등록한 레퍼런스를 콘텐츠 기획에 반영합니다.</p></div>
@@ -253,13 +293,12 @@ function RunList({ runs, select, empty = '아직 작업이 없습니다.' }: { r
   </div>;
 }
 
-function SettingsEditor({ settings, usage, working, username, save, running }: {
-  settings: Settings; usage: Record<string, number>; working:boolean; username:string; save:(input:Settings)=>void; running:(enabled:boolean)=>void;
+function SettingsEditor({ settings, working, username, save, running }: {
+  settings: Settings; working:boolean; username:string; save:(input:Settings)=>void; running:(enabled:boolean)=>void;
 }) {
   const [form, setForm] = useState(settings);
   const [assetError, setAssetError] = useState('');
   const update = <K extends keyof Settings,>(key:K, value:Settings[K]) => setForm(previous => ({...previous,[key]:value}));
-  const us = (value = 0) => new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' }).format(value / 1_000_000);
 
   function reference(file?: File, video = false) {
     if (!file) return;
@@ -278,11 +317,10 @@ function SettingsEditor({ settings, usage, working, username, save, running }: {
 
   return <div className="studio-stack">
     <section className="panel studio-panel studio-toolbar">
-      <div><h2>자동 운영</h2><p>{settings.running ? '정기 작업 실행 중' : settings.paused ? '정기 작업과 게시 중지 상태' : '정기 작업 대기'} · {modes[settings.mode]}</p>
-        <p>추정 예산 차감 {us(usage.daily_reserved)} 오늘 · {us(usage.monthly_reserved)} 이번 달 · 생성 이미지 {usage.monthly_images ?? 0}장</p></div>
+      <div><h2>예약 게시</h2><p>{settings.paused ? '예약 게시 일시 중지' : '예약 게시 활성'}</p></div>
       <div className="studio-actions">
-        <button className="button primary" disabled={working || settings.running} onClick={() => running(true)}><Play size={15} /> 정기 운영 시작</button>
-        <button className="button subtle" disabled={working || settings.paused} onClick={() => running(false)}><Square size={15} /> 긴급 중지</button>
+        <button className="button primary" disabled={working || !settings.paused} onClick={() => running(true)}><Play size={15} /> 예약 게시 재개</button>
+        <button className="button subtle" disabled={working || settings.paused} onClick={() => running(false)}><Square size={15} /> 예약 게시 일시 중지</button>
       </div>
     </section>
     <form className="panel studio-panel studio-form" onSubmit={event => { event.preventDefault(); save(form); }}>
@@ -310,10 +348,8 @@ function SettingsEditor({ settings, usage, working, username, save, running }: {
       {(form.referenceVideo || (form.referenceVideo === undefined && settings.hasReferenceVideo)) && <button type="button" className="button subtle" onClick={() => update('referenceVideo','')}>도입부 영상 지우기</button>}
       <label>릴스 전환 효과<select value={form.transition} onChange={event => update('transition',event.target.value)}><option value="CUT">컷 전환</option><option value="FADE">페이드</option></select></label>
       <label className="checkbox"><input type="checkbox" checked={form.subtitles} onChange={event => update('subtitles',event.target.checked)} /> 페이지 대사·릴스 자막 표시</label>
-      {([['pageCount','페이지·장면 수',2,8],['everyHours','정기 실행 간격(시간)',1,168],['maxPostsDaily','하루 최대 게시물',1,25],
-        ['dailyBudgetCents','일일 AI 예산(USD 센트)',0,100000],['monthlyBudgetCents','월간 AI 예산(USD 센트)',0,1000000]] as const).map(([key,label,min,max]) =>
-        <label key={key}>{label}<input type="number" min={min} max={max} required value={form[key]} onChange={event => update(key,Number(event.target.value))} /></label>)}
-      <p className="span-all">100센트는 1달러입니다. 예산 0은 AI 호출을 중지합니다. 실제 청구액은 OpenAI 사용량에서 확인하세요.</p>
+      <label>하루 최대 게시물<input type="number" min={1} max={25} required value={form.maxPostsDaily}
+        onChange={event => update('maxPostsDaily',Number(event.target.value))} /></label>
       <h3 className="span-all">성과 평가 가중치</h3>
       {Object.entries(metricNames).map(([key,label]) => <label key={key}>{label}<input type="number" min={0} max={100} required
         value={form.weights[key]} onChange={event => update('weights',{...form.weights,[key]:Number(event.target.value)})} /></label>)}
@@ -331,8 +367,9 @@ function RunView({ root, run, working, act }: {
   const [acknowledged, setAcknowledged] = useState(false);
   const [pages, setPages] = useState<number[]>([]);
   const canRevise = ['APPROVE_MEDIA','REVIEW_REQUIRED','APPROVE_PUBLISH'].includes(run.state);
-  const canCancel = !run.media_id && ['PLAN','APPROVE_PLAN','RENDER','APPROVE_MEDIA','REVIEW','REVIEW_REQUIRED','APPROVE_PUBLISH','QUEUE_PUBLISH','WAIT_CONTAINER','FAILED'].includes(run.state);
-  const canPublish = ['APPROVE_PUBLISH','REVIEW_REQUIRED'].includes(run.state);
+  const canCancel = !run.media_id && ['WORK_DRAFT','PLAN','APPROVE_PLAN','RENDER','APPROVE_MEDIA','REVIEW','REVIEW_REQUIRED','APPROVE_PUBLISH','QUEUE_PUBLISH','WAIT_CONTAINER','FAILED'].includes(run.state);
+  const workDraft = run.state === 'WORK_DRAFT';
+  const canPublish = workDraft || ['APPROVE_PUBLISH','REVIEW_REQUIRED'].includes(run.state);
   const revising = (index:number) => setPages(previous => previous.includes(index) ? previous.filter(page => page !== index) : [...previous,index]);
   return <article className="studio-stack">
     <div className="panel studio-panel studio-toolbar">
@@ -343,7 +380,8 @@ function RunView({ root, run, working, act }: {
         {canCancel && <button type="button" className="button subtle" disabled={working} onClick={() => act('cancel')}>작업 취소</button>}
       </div>
     </div>
-    {run.plan && <section className="panel studio-panel">
+    {run.source === 'WORK' && run.plan && <section className="panel studio-panel"><h3>캡션 미리보기</h3><p>{run.plan.caption}</p></section>}
+    {run.source !== 'WORK' && run.plan && <section className="panel studio-panel">
       <h3>기획안</h3>
       {run.state === 'APPROVE_PLAN' && edited ? <form className="studio-form" onSubmit={event => {
         event.preventDefault(); act('approve-plan',{plan:edited});
@@ -366,7 +404,7 @@ function RunView({ root, run, working, act }: {
       {!!run.plan.sources.length && <><h4>참고 출처</h4><ul>{run.plan.sources.map((source,index) => <li key={index}>{source}</li>)}</ul></>}
     </section>}
     {!!run.assets?.length && <section className="panel studio-panel">
-      <h3>제작 결과</h3>
+      <h3>{run.source === 'WORK' ? '이미지 미리보기' : '제작 결과'}</h3>
       <div className="studio-assets">{run.assets.map(file => {
         const url = root + '/runs/' + run.id + '/assets/' + file;
         const page = Number(file.match(/page-(\d)/)?.[1]);
@@ -392,11 +430,11 @@ function RunView({ root, run, working, act }: {
       act('approve-publish',{publishAt:schedule ? new Date(schedule).toISOString() : null,acknowledgeReview:acknowledged});
     }}>
       <h3 className="span-all">{run.format === 'THUMBNAIL' ? '다운로드용 썸네일 확정' : 'Instagram 발행 승인'}</h3>
-      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)<input type="datetime-local" value={schedule} onChange={event => setSchedule(event.target.value)} /></label>}
+      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)<input type="datetime-local" required={workDraft} value={schedule} onChange={event => setSchedule(event.target.value)} /></label>}
       {run.state === 'REVIEW_REQUIRED' && <label className="checkbox span-all"><input type="checkbox" checked={acknowledged}
         onChange={event => setAcknowledged(event.target.checked)} />검수 결과를 직접 확인했습니다.</label>}
-      <button className="button primary" disabled={working || (run.state === 'REVIEW_REQUIRED' && !acknowledged)}>
-        {run.format === 'THUMBNAIL' ? '제작 완료' : schedule ? '예약 승인' : '지금 게시 승인'}
+      <button className="button primary" disabled={working || (workDraft && !schedule) || (run.state === 'REVIEW_REQUIRED' && !acknowledged)}>
+        {run.format === 'THUMBNAIL' ? '제작 완료' : (workDraft || schedule) ? '최종 승인 및 예약' : '지금 게시 승인'}
       </button>
     </form>}
     {run.state === 'PUBLISH_UNCERTAIN' && <form className="panel studio-panel studio-form" onSubmit={event => {

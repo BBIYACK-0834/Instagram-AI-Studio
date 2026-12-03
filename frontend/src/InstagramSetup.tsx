@@ -69,7 +69,7 @@ export function InstagramSetup({ session, status, busy, close, check, connect }:
           </div> : <p className="setup-hint">HTTPS 주소로 Studio를 먼저 열어 주세요. 로컬 실행 중이면 HTTPS 테스트 터널을 사용하세요.</p>}
           <span className={copyStatus ? 'copy-status' : 'visually-hidden'} role="status">{copyStatus}</span>
           <p>Studio 운영자는 서버의 <code>.env</code>에 <code>INSTAGRAM_APP_ID</code>, <code>INSTAGRAM_APP_SECRET</code>, <code>INSTAGRAM_REDIRECT_URI</code>를 넣고, <code>COOKIE_SECURE=true</code>로 설정한 뒤 서비스를 다시 시작합니다.</p>
-          <a className="setup-link" href="https://github.com/BBIYACK-0834/Instagram-AI-Studio/blob/automation/content-studio/README.md" target="_blank" rel="noreferrer">서버 설정 방법 <ExternalLink size={14} /></a>
+          <a className="setup-link" href="https://github.com/BBIYACK-0834/Instagram-AI-Studio/blob/integration/work-drafts/README.md" target="_blank" rel="noreferrer">서버 설정 방법 <ExternalLink size={14} /></a>
           <div className="setup-check">
             <p role="status" className={ready ? 'setup-ready' : undefined}>
               {ready ? <Check size={16} /> : <CircleAlert size={16} />}

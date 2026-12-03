@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import subprocess
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -12,8 +13,24 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from work_mcp import TransferError, as_jpeg, manager
 
-app = FastAPI(title="Instagram AI Studio AI Service", version="0.2.0")
+@asynccontextmanager
+async def lifespan(_app):
+    async with manager.run():
+        yield
+
+
+app = FastAPI(title="Instagram AI Studio Worker", version="0.3.0", lifespan=lifespan)
+
+
+class McpTransport:
+    async def __call__(self, scope, receive, send):
+        await manager.handle_request(scope, receive, send)
+
+
+app.add_route("/mcp", McpTransport(), methods=["GET", "POST", "DELETE"])
+
 MEDIA_ROOT = Path(os.getenv("STUDIO_MEDIA_ROOT", "/tmp/studio-media"))
 FORMATS = {"IMAGE", "CAROUSEL", "COMIC", "REEL", "THUMBNAIL"}
 
@@ -188,6 +205,8 @@ def health() -> dict[str, str]:
 
 @app.post("/work/{stage}", dependencies=[Depends(internal)])
 def execute(stage: str, work: Work) -> dict:
+    if os.getenv("STUDIO_LEGACY_AI_ENABLED", "false") != "true":
+        raise HTTPException(404, "work_import_required")
     if work.format not in FORMATS:
         raise HTTPException(422, "unsupported_format")
     folder = MEDIA_ROOT / str(work.run_id)
@@ -293,18 +312,44 @@ def asset(run_id: UUID, filename: str):
     return FileResponse(path, media_type="video/mp4" if filename.endswith(".mp4") else "image/jpeg")
 
 
+@app.post("/normalize-work-image", dependencies=[Depends(internal)])
+def normalize_work_image(body: dict) -> dict:
+    image = body.get("image")
+    if not isinstance(image, str) or len(image) > 5_592_408:
+        raise HTTPException(422, "invalid_work_image")
+    try:
+        data = as_jpeg(base64.b64decode(image, validate=True))
+    except (ValueError, TransferError):
+        raise HTTPException(422, "invalid_work_image") from None
+    return {"jpeg": base64.b64encode(data).decode()}
+
+
 @app.post("/delivery/{run_id}/{filename}", dependencies=[Depends(internal)])
-def delivery(run_id: UUID, filename: str) -> dict:
+def delivery(run_id: UUID, filename: str, body: dict) -> dict:
     from google.cloud import storage
 
-    path = asset_file(run_id, filename)
+    jpeg = body.get("jpeg")
+    if jpeg is not None:
+        if filename != "page-1.jpg" or not isinstance(jpeg, str) or len(jpeg) > 5_592_408:
+            raise HTTPException(422, "invalid_work_image")
+        try:
+            image_bytes = base64.b64decode(jpeg, validate=True)
+        except ValueError:
+            raise HTTPException(422, "invalid_work_image") from None
+        if not image_bytes.startswith(b"\xff\xd8") or len(image_bytes) > 4_194_304:
+            raise HTTPException(422, "invalid_work_image")
+    else:
+        path = asset_file(run_id, filename)
     bucket = os.getenv("STUDIO_GCS_BUCKET", "")
     if not bucket:
         raise HTTPException(503, "gcs_not_configured")
     try:
         blob = storage.Client().bucket(bucket).blob(f"instagram-studio/{run_id}/{filename}")
         mime = "video/mp4" if filename.endswith(".mp4") else "image/jpeg"
-        blob.upload_from_filename(str(path), content_type=mime, timeout=60)
+        if jpeg is not None:
+            blob.upload_from_string(image_bytes, content_type=mime, timeout=60)
+        else:
+            blob.upload_from_filename(str(path), content_type=mime, timeout=60)
         return {"url": blob.generate_signed_url(expiration=timedelta(hours=2), method="GET", version="v4")}
     except Exception:
         raise HTTPException(502, "gcs_delivery_failed") from None

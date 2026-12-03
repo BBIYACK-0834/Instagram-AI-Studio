@@ -10,6 +10,7 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리
 | --- | --- |
 | Studio 화면만 열기 | 1~3단계 |
 | 실제 Instagram 계정 연결 | 1~7단계 |
+| Work 이미지·캡션 전송과 예약 | 아래 **ChatGPT Work에서 이미지 초안 보내기** |
 | 종료 후 다시 실행 또는 업데이트 | 8단계 |
 
 ### 1. 준비 및 코드 내려받기
@@ -22,11 +23,11 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리
 git --version
 docker compose version
 docker info --format '{{.OSType}}'
-git clone --branch automation/content-studio https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
+git clone --branch integration/work-drafts https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
 cd Instagram-AI-Studio
 ```
 
-이미 저장소를 내려받았다면 프로젝트 폴더에서 `git switch automation/content-studio`를 실행합니다. 브랜치가 표시되지 않으면 `git fetch origin`으로 먼저 가져옵니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
+이미 저장소를 내려받았다면 프로젝트 폴더에서 `git switch integration/work-drafts`를 실행합니다. 브랜치가 표시되지 않으면 `git fetch origin`으로 먼저 가져옵니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
 
 ### 2. 로컬 환경변수 만들기
 
@@ -68,7 +69,7 @@ openssl rand -base64 32
 | `COOKIE_SECURE` | 로컬 HTTP 확인 시 `false` |
 | `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI` | 6단계에서 입력 |
 | `INSTAGRAM_GRAPH_VERSION` | 기본값 `v25.0` |
-| `OPENAI_API_KEY` | 화면과 Instagram 조회만 확인할 때는 비워 둠 |
+| `STUDIO_WORKER_KEY` | Work 초안 전송 또는 Studio 직접 파일 선택을 사용할 때 설정 |
 
 이미 실행한 프로젝트라면 기존 `DATABASE_PASSWORD`와 `TOKEN_ENCRYPTION_KEY`를 유지하세요. PostgreSQL은 처음 DB를 초기화할 때 비밀번호를 적용하고, 이미 저장된 Instagram 토큰은 당시 암호화 키로 복호화합니다. `.env`는 Git에서 제외됩니다.
 
@@ -160,8 +161,8 @@ docker compose down
 다시 시작할 때는 `docker compose up -d`를 실행합니다. 새 터널 주소를 쓰면 4~6단계에 따라 콜백을 갱신합니다. 최신 브랜치 코드를 적용하려면 아래 명령을 사용합니다.
 
 ```text
-git switch automation/content-studio
-git pull --ff-only origin automation/content-studio
+git switch integration/work-drafts
+git pull --ff-only origin integration/work-drafts
 docker compose up --build -d
 ```
 
@@ -196,7 +197,6 @@ Graph API 버전은 `INSTAGRAM_GRAPH_VERSION`으로 설정하며 기본값은 `v
 - [Meta Instagram Login API 시작](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started)
 - [Meta 미디어 인사이트](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights)
 - [Meta Graph API 버전](https://developers.facebook.com/docs/graph-api/changelog/versions/)
-- [OpenAI API 빠른 시작](https://developers.openai.com/api/docs/quickstart)
 
 ### 개발 및 테스트
 
@@ -227,50 +227,43 @@ Studio 연결 해제 시 선택한 계정의 로컬 연결과 저장 토큰을 �
 
 인사이트는 `available`(Meta가 숫자를 반환), `unavailable`(해당 요청에 대한 값이 없음), `unsupported`(이 콘텐츠 유형에서 지원하지 않음)으로 분리합니다. 0은 API가 실제로 0을 반환했을 때만 표시합니다. 팔로우 및 프로필 방문은 피드에서 문서상 지원되는 데이터를 요청합니다. 평균 시청 시간은 릴스에서만 요청하며, 시청 유지율은 현재 별도 수치로 표시하지 않습니다. 인사이트 값은 조회 시점의 응답입니다. AI 스튜디오에서 발행한 콘텐츠의 시간별 스냅샷은 **성과·피드백**에서 확인합니다.
 
-## AI 자동 운영 실행
+## ChatGPT Work에서 이미지 초안 보내기
 
-최초 Instagram 연결을 마친 뒤 **AI 스튜디오 → 브랜드·자동 운영**에서 운영 모드, 콘텐츠 형식, 브랜드·참조 자료, 비용 한도를 저장합니다. **제작 스튜디오 → 이번 작업 시작**은 한 건을 시작합니다. **정기 운영 시작**은 지금부터 설정한 간격으로 작업을 생성합니다. 동일 계정의 진행 중인 제작·발행 작업이 있으면 새로 만들지 않습니다.
+ChatGPT Work에서 삐야기 이미지를 만들고 캡션을 확정합니다. 기존 Instagram AI Studio의 **AI 스튜디오 → 초안함**에서 받아 미리보고, 운영자가 최종 승인한 시각에 Studio가 발행합니다. 이 경로에는 별도 OpenAI API 키가 필요 없습니다. Studio는 AI 생성, 검수 및 피드백을 위해 GPT를 호출하지 않습니다. 기존 분석 화면에는 Meta에서 수집한 지표와 Studio가 계산한 점수가 표시됩니다.
 
-| 모드 | 작업 시작 이후 흐름 |
-| --- | --- |
-| 수동 | 기획안을 확인·수정하고 제작을 승인한 뒤, 소재 검수와 발행을 각각 승인 |
-| 반자동 · 기본 | 기획·제작·검수까지 자동 실행. 게시 직전 즉시 발행 또는 예약 승인 |
-| 완전 자동 | 검수를 통과한 경우 발행까지 자동 실행. 출처·품질 이슈가 발견되면 검토 대기 |
-| 썸네일 | 다운로드 가능한 이미지로 완료 |
+### 설정 및 첫 테스트
 
-긴급 중지는 새 정기 작업과 아직 전송을 시작하지 않은 Instagram 발행을 중지합니다. 이미 Instagram으로 보낸 요청은 결과를 확인하고 기록합니다. 진행 중인 기획·제작 작업을 중지하려면 해당 작업의 **작업 취소**를 사용합니다. OAuth 연결을 해제하면 계정 작업과 예약 처리가 멈추며, 같은 Studio 계정으로 재연결하면 보관함을 다시 볼 수 있습니다.
+1. 사이트 실행 가이드 1~7단계를 따라 Studio를 실행하고 `@yagi_bbi`를 연결합니다. `.env`에 충분히 긴 임의의 `STUDIO_WORKER_KEY`를 넣습니다. macOS/Linux에서는 `openssl rand -hex 24`, Windows에서는 2단계의 24바이트 난수 생성 예시를 사용합니다. 같은 값이 Compose의 백엔드와 워커에 전달됩니다. 키는 서버에서 관리합니다.
+2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 `docker compose up --build -d`를 실행합니다. GCS 자격 증명은 초안 저장과 미리보기에 필요하지 않습니다.
+3. 맞춤 MCP 쓰기를 사용할 수 있는 ChatGPT 워크스페이스에서는 **Plugins → Add custom MCP server**에서 기존 Studio의 공개 HTTPS 주소 뒤에 `/mcp`를 붙여 연결합니다. 이 서버의 도구 검색은 인증 없이 열려 있으며, 실제 저장에는 Studio가 발급하는 일회용 코드가 필요합니다. Studio 호스팅 주소를 공개 HTTPS로 운영하거나 해당 워크스페이스에서 지원되는 Secure MCP Tunnel을 사용합니다. OpenAI 공식 안내 기준 맞춤 MCP 서버의 쓰기 기능은 Business 및 Enterprise/Edu에서 제공되므로 Plus에서는 아래 직접 파일 선택 경로를 사용하세요. [맞춤 MCP 서버 연결 안내](https://help.openai.com/ko-kr/articles/12584461) · [MCP 연결 테스트 안내](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+4. Studio에서 계정 선택이 `@yagi_bbi`인지 확인하고 **Work 전송 코드 발급**을 누릅니다. 코드는 10분 동안 유효하며 초안 한 건에만 쓸 수 있습니다. 새 코드를 만들면 이전 코드는 무효가 됩니다.
+5. Work에서 해당 플러그인을 선택하고, 생성 파일이 자동으로 연결되지 않으면 **이미지 한 장을 파일로 직접 선택하거나 첨부**합니다. 그 파일과 최종 캡션을 함께 보내도록 요청하고 Studio의 일회용 코드를 사용합니다. `save_studio_image_draft` 결과에 초안 ID가 돌아옵니다. 파일을 찾을 수 없으면 만료된 링크를 복사하는 대신 Work에서 완성본을 다시 선택합니다.
+6. Studio의 **초안함 → 열기**에서 캡션과 이미지를 확인합니다. 처음에는 **Work 초안 · 승인 전** 상태로 저장되며 게시 일정이 없습니다. 첫 테스트는 여기까지 확인합니다.
 
-### OpenAI 기획·제작 설정
+MCP 연결 메뉴 또는 쓰기 도구를 사용할 수 없는 경우 Work에서 완성 이미지를 내려받고, Studio의 **초안함 → MCP 연결 없이 직접 파일 선택**에서 이미지 한 장과 최종 캡션을 넣어 저장하세요. 이 경로도 동일한 초안과 미리보기를 사용합니다.
 
-1. OpenAI에서 사용 가능한 키를 발급합니다. 프로젝트 루트의 `.env`에 `OPENAI_API_KEY`를 입력합니다.
-2. 별도 난수로 `STUDIO_WORKER_KEY`를 생성합니다. macOS/Linux는 `openssl rand -hex 24`를 사용하세요. Windows는 로컬 실행 가이드 2단계의 난수 생성 방법으로 새로운 24바이트 값을 만듭니다. 같은 키가 Compose의 Spring Boot와 FastAPI에 전달됩니다.
-3. `docker compose up --build -d`를 실행하고 AI 스튜디오에서 계정의 일일·월간 AI 예산을 입력합니다. 두 숫자는 USD 센트이며 100센트가 1달러입니다. 0은 AI 호출을 차단합니다.
-4. 테스트할 때 **수동** 또는 기본 **반자동**으로 한 건을 만들어 기획안, 생성 결과, 품질 판정, 실행 기록을 확인하세요. OpenAI 모델은 `OPENAI_TEXT_MODEL`과 `OPENAI_IMAGE_MODEL`로 조정할 수 있습니다.
+지원 형식은 정지 PNG, JPEG, WebP입니다. MCP 첨부는 12MiB 이하, Studio에서 직접 선택하는 파일은 4MiB 이하입니다. Studio는 이미지를 JPEG로 변환하고 세로·가로 비율이 발행 범위를 벗어나면 흰 여백을 추가합니다. 캡션은 최대 2,200자입니다. 첫 연동은 이미지 한 장이며, Work에서 캐러셀·릴스 전송은 다음 확장 범위입니다.
 
-예산은 서버에서 유료 호출 직전에 계정별로 예약한 추정 금액입니다. `STUDIO_TEXT_RESERVE_MICROUSD` 및 `STUDIO_IMAGE_RESERVE_MICROUSD`는 모델 요금에 맞게 설정하며, 각각 호출당 및 장당 예약액입니다. 일일·월간 구분은 한국 시간입니다. 응답을 받지 못한 호출의 예약액도 집계해 재시도로 과도하게 호출하는 것을 막습니다. 실제 청구액은 OpenAI 프로젝트에서 확인합니다. [OpenAI API 시작](https://developers.openai.com/api/docs/quickstart)
+### 자동 발행 설정 후 예약하기
 
-### 트렌드, 브랜드, 검수
-
-- 트렌드는 Google Trends의 한국 검색 관심도와 직접 등록한 출처를 사용합니다. 경쟁 계정과 인기 릴스는 사용자가 링크와 관찰 내용·공개 수치를 등록합니다. 이 서비스는 Instagram 전체 인기 순위나 경쟁 계정의 비공개 인사이트를 수집하지 않습니다.
-- 인스타툰·카드뉴스는 페이지별로, 릴스는 장면별로 생성합니다. 단일 이미지와 썸네일은 한 장으로 제작합니다. 브랜드 색상, 두 가지 Noto 글꼴, 이미지 참조, 장면 대사, 릴스 비율과 무음 도입부 영상(선택), 컷·페이드 전환을 설정할 수 있습니다. 수동 모드에서는 장면별 노출 시간을 편집합니다.
-- AI가 이미지와 대본을 검수하고 수정 페이지를 제안합니다. 반자동·완전 자동 모드는 수정 가능한 페이지를 한 번 다시 생성합니다. 최종 화면에서 필요한 페이지만 선택해 다시 만들 수도 있습니다.
-- 사실 주장이 있으면 **확인한 사실 출처**로 등록한 URL과 출처 메모를 대조합니다. 출처가 부족하거나 품질 문제가 남으면 직접 검토하도록 멈춥니다. AI가 링크 원문이나 저작권 보유 여부를 독립적으로 확인한 것으로 해석하면 안 됩니다.
-
-### 실제 Instagram 발행 설정
-
-1. Meta 앱에 `instagram_business_content_publishing`을 활성화합니다. `.env`를 `STUDIO_PUBLISH_ENABLED=true`로 설정한 뒤 계정 설정에서 Instagram 계정을 다시 연결해 발행 권한을 승인합니다. 앱 모드와 계정 소유·관리 범위에 따라 Meta의 검수·권한 절차를 완료합니다.
-2. Google Cloud Storage에 비공개 버킷을 만들고 `STUDIO_GCS_BUCKET`에 버킷 이름을 설정합니다. 업로드 및 서명 URL의 대상 객체 읽기가 가능한 서비스 계정을 버킷 범위에서 준비합니다. `STUDIO_GCS_KEY_FILE`은 서버 밖으로 공유하지 않는 서비스 계정 JSON 파일의 절대 경로입니다. AI 컨테이너 사용자(UID 10001)가 읽을 수 있도록 파일 권한을 확인하세요.
-3. 아래 Compose 명령으로 발행 설정을 반영합니다.
+1. Meta 앱에서 `instagram_business_content_publishing`을 준비합니다. Google Cloud Storage 비공개 버킷과 대상 객체를 업로드·읽을 수 있는 발행용 서비스 계정을 준비합니다. 서버의 `.env`에 `STUDIO_GCS_BUCKET`과 서비스 계정 JSON 파일의 절대 경로 `STUDIO_GCS_KEY_FILE`을 넣습니다. Compose의 AI 워커가 읽을 수 있도록 파일 권한을 설정합니다.
+2. `.env`에 `STUDIO_PUBLISH_ENABLED=true`를 넣고 아래 명령으로 반영합니다. 이후에도 이 Compose 조합으로 시작과 업데이트를 실행합니다.
 
 ```bash
 docker compose -f compose.yaml -f compose.gcs.yaml config -q
 docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
 ```
 
-발행 시 생성물을 GCS에 업로드하고 Meta가 읽을 수 있는 만료형 HTTPS GET URL을 전달합니다. Meta가 처리한 이미지·캐러셀·릴스 컨테이너를 확인하고, 발행 결과로 받은 미디어 ID를 다시 조회한 뒤 게시 성공으로 표시합니다. 타임아웃으로 발행 결과가 불확실하면 자동으로 재발행하지 않습니다. 보관함에서 실제 게시물 ID를 입력해 소유 계정·시각·캡션을 확인하거나, Meta가 해당 컨테이너의 실패 또는 만료를 반환할 때 작업을 닫을 수 있습니다.
+3. Studio에서 `@yagi_bbi`를 **다시 연결**하고 Meta에서 발행 권한을 승인합니다. 설정을 Docker에 반영한 다음 재연결해야 새 권한이 OAuth 요청에 포함됩니다.
+4. **초안함 → 열기**에서 캡션과 이미지 미리보기를 확인한 뒤 예약 일시를 선택하고 **최종 승인 및 예약**을 누릅니다. 시각은 브라우저의 기기 시간으로 입력하고 Studio가 절대 시각으로 저장합니다.
+5. **게시 일정**과 **실행 기록**에서 예약 및 발행 상태를 확인합니다. 예약 시간이 되면 Studio가 발행 요청을 처리하고 Meta에서 미디어를 다시 조회해 성공을 기록합니다. 서버가 꺼져 있거나 Meta 처리에 시간이 걸리면 예약 시각보다 늦어질 수 있습니다. 결과가 불확실하면 자동으로 재발행하지 않고 확인 대기로 기록합니다. 예약을 멈추려면 **게시 설정 → 예약 게시 일시 중지**를 누릅니다.
 
-- [Meta 발행 API 문서](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/content-publishing/)
+- [Meta 발행 API](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/content-publishing/)
 - [Google Cloud Storage 서명 URL](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
+
+### 테스트 실행
+
+백엔드의 `WorkDraftPostgresTest`는 테스트 PostgreSQL 환경과 `STUDIO_WORK_TEST_IMAGE`(로컬 이미지 절대 경로)가 있을 때 실행합니다. Python 워커 의존성을 설치하고 백엔드 폴더에서 `STUDIO_DB_TEST=true mvn -Dtest=WorkDraftPostgresTest test`를 실행합니다. 테스트는 MCP 도구 검색·전송, 실제 DB 저장, 원본 캡션, 사용자 인증 기반 미리보기, 코드 재사용 차단, 예약 승인을 확인합니다. 로컬 테스트에서는 ChatGPT 첨부 서버의 다운로드 응답과 Instagram 인증을 테스트 입력으로 대체하며 실제 Meta 게시 요청을 보내지 않습니다.
 
 ### 성과 수집 및 다음 콘텐츠 피드백
 
@@ -278,7 +271,7 @@ docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
 
 자동 발행에 성공한 게시물은 게시 후 1시간·24시간·72시간·7일의 지표를 수집합니다. 서버가 중단돼 이미 더 늦은 시점에 도달했다면 놓친 구간을 실행 기록에 표시합니다. 좋아요·댓글·공유·저장·프로필 방문·게시물에 귀속 가능한 팔로우 등은 해당 형식에서 Meta가 반환하는 값만 표시합니다. 지원하지 않는 시청 유지율과 계정 전체 팔로워 변화는 게시물 성과로 추정하지 않습니다.
 
-성과 점수는 자체 평가입니다. 같은 계정의 같은 형식·게시 경과 시간이 비슷한 자료를 지표별로 비교합니다. 공유·저장·팔로우·참여율은 도달 계정 수를 분모로 사용합니다. 비교 표본이 지표별 3개 미만이면 해당 지표의 점수를 내지 않고, 비교 가능한 지표끼리 가중치를 다시 적용합니다. 24시간부터 생성한 피드백은 다음 기획 입력에 포함됩니다.
+성과 점수는 자체 평가입니다. 같은 계정의 같은 형식·게시 경과 시간이 비슷한 자료를 지표별로 비교합니다. 공유·저장·팔로우·참여율은 도달 계정 수를 분모로 사용합니다. 비교 표본이 지표별 3개 미만이면 해당 지표의 점수를 내지 않고, 비교 가능한 지표끼리 가중치를 다시 적용합니다. Work에서 다음 콘텐츠를 만들 때 **성과·피드백**에 표시된 실제 지표와 평가를 참고할 수 있습니다.
 
 ### GCP 단일 서버 실행
 

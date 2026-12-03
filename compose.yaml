@@ -40,6 +40,7 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
+      - ai
     ports:
       - "127.0.0.1:${STUDIO_PORT:-8080}:80"
 
@@ -48,9 +49,7 @@ services:
     restart: unless-stopped
     environment:
       STUDIO_WORKER_KEY: ${STUDIO_WORKER_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_TEXT_MODEL: ${OPENAI_TEXT_MODEL:-gpt-4.1-mini}
-      OPENAI_IMAGE_MODEL: ${OPENAI_IMAGE_MODEL:-gpt-image-1}
+      STUDIO_WORK_FILE_HOSTS: ${STUDIO_WORK_FILE_HOSTS:-}
       STUDIO_GCS_BUCKET: ${STUDIO_GCS_BUCKET:-}
     volumes:
       - studio_media:/var/lib/studio-media

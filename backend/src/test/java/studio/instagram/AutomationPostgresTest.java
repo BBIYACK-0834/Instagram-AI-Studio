@@ -16,7 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
 
-@SpringBootTest(properties = {"STUDIO_PUBLISH_ENABLED=true", "studio.automation.initial-delay=PT1H"})
+@SpringBootTest(properties = {"STUDIO_PUBLISH_ENABLED=true", "studio.legacy-ai.enabled=true", "studio.automation.initial-delay=PT1H"})
 @EnabledIfEnvironmentVariable(named = "STUDIO_DB_TEST", matches = "true")
 @Transactional
 class AutomationPostgresTest {

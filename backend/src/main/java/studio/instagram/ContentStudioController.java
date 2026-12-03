@@ -15,12 +15,14 @@ class ContentStudioController {
     private final ContentWorkerClient worker;
     private final InstagramClient instagram;
     private final InstagramData data;
+    private final WorkDrafts drafts;
 
-    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram, InstagramData data) {
+    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram, InstagramData data, WorkDrafts drafts) {
         this.studio = studio;
         this.worker = worker;
         this.instagram = instagram;
         this.data = data;
+        this.drafts = drafts;
     }
 
     @GetMapping("/settings")
@@ -62,6 +64,17 @@ class ContentStudioController {
         studio.deleteEvidence(StudioController.requireUser(request), account, source);
     }
 
+    @PostMapping(value = "/work-code", headers = "X-Studio-Request=1")
+    WorkDrafts.Ticket issueWorkCode(HttpServletRequest request, @PathVariable String account) {
+        return drafts.issue(StudioController.requireUser(request), account);
+    }
+
+    @PostMapping(value = "/work-drafts", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String,UUID> selectedDraft(HttpServletRequest request, @PathVariable String account, @RequestBody JsonNode body) {
+        return Map.of("draftId", drafts.saveSelected(StudioController.requireUser(request), account, body, worker));
+    }
+
     @GetMapping("/runs")
     List<Map<String,Object>> runs(HttpServletRequest request, @PathVariable String account) {
         return studio.runs(StudioController.requireUser(request), account);
@@ -95,6 +108,11 @@ class ContentStudioController {
     ResponseEntity<StreamingResponseBody> asset(HttpServletRequest request, @PathVariable String account,
             @PathVariable UUID id, @PathVariable String file, @RequestHeader(value = "Range", required=false) String range) {
         studio.verifyAsset(StudioController.requireUser(request), account, id, file);
+        byte[] importedImage = drafts.image(id);
+        if (importedImage != null) {
+            return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).contentLength(importedImage.length)
+                    .body(output -> output.write(importedImage));
+        }
         var response = worker.asset(id, file, range);
         var builder = ResponseEntity.status(response.statusCode());
         for (String header : List.of("Content-Type","Content-Length","Content-Range","Accept-Ranges")) {
