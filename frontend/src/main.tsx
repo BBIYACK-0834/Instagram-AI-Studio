@@ -2,12 +2,13 @@ import { StrictMode, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowDown, ArrowRight, BarChart3, Check, CircleAlert, ExternalLink, Film, Grid2X2,
-  ImageIcon, Instagram, LayoutDashboard, LogOut, Plus, RefreshCw, Settings, Sparkles, X,
+  FileText, ImageIcon, Instagram, LayoutDashboard, LogOut, Plus, RefreshCw, Settings, Sparkles, X,
 } from 'lucide-react';
 import { api, errorMessage, instagramLink, mediaLink, nextPage } from './api';
 import type { Account, Media, Page, PerformanceReport, Profile, Session } from './api';
 import { InstagramSetup, instagramSetupState } from './InstagramSetup';
 import { ContentStudio } from './ContentStudio';
+import { NaverBlog } from './NaverBlog';
 import './style.css';
 
 const number = new Intl.NumberFormat('ko-KR');
@@ -29,7 +30,7 @@ async function authorize(intent: 'login' | 'link' | 'reconnect', account?: strin
 }
 
 function Brand() {
-  return <div className="brand"><span className="brand-icon"><Sparkles size={18} /></span><span>Instagram <strong>AI Studio</strong></span></div>;
+  return <div className="brand"><span className="brand-icon"><Sparkles size={18} /></span><span>SNS <strong>자동화 플랫폼</strong></span></div>;
 }
 
 function Notice({ children }: { children: React.ReactNode }) {
@@ -43,9 +44,9 @@ function Login({ ready, status, start, busy, openSetup }: {
     <header className="landing-header"><Brand /><span>크리에이터 워크스페이스</span></header>
     <main className="landing-main">
       <section className="intro">
-        <span className="intro-label"><span /> Instagram 크리에이터 스튜디오</span>
-        <h1>내 콘텐츠의 성과를<br /><em>한곳에서.</em></h1>
-        <p>Instagram 프로페셔널 계정을 연결하고, 게시물과 릴스의 도달·공유·저장 성과를 확인하세요.</p>
+        <span className="intro-label"><span /> 인스타그램 · 네이버 블로그</span>
+        <h1>콘텐츠 운영을<br /><em>한곳에서.</em></h1>
+        <p>Instagram의 발행과 성과를 관리하고, 네이버 블로그의 원고를 준비해 예약하세요.</p>
         <div className="login-actions">
           <button className="button primary login-button" disabled={busy} onClick={ready ? start : openSetup}>
             <Instagram size={20} />{busy ? '연결 중…' : ready ? 'Instagram으로 로그인' : 'Instagram 연결 설정'}<ArrowRight size={17} />
@@ -65,7 +66,7 @@ function Login({ ready, status, start, busy, openSetup }: {
         <div className="visual-reel"><Film size={27} /></div>
       </div>
     </main>
-    <footer className="landing-footer"><span>Instagram AI Studio</span><span>Instagram 공식 API 연동</span></footer>
+    <footer className="landing-footer"><span>SNS 자동화 플랫폼</span><span>Instagram · 네이버 블로그</span></footer>
   </div>;
 }
 
@@ -235,7 +236,8 @@ function App() {
   });
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState('');
-  const [view, setView] = useState<'overview' | 'settings' | 'studio'>('overview');
+  const [view, setView] = useState<'overview' | 'settings' | 'instagram' | 'naver'>('overview');
+  const [instagramView, setInstagramView] = useState<'media' | 'studio'>('media');
   const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(location.search).get('setup') === 'instagram');
   const [confirm, setConfirm] = useState<Account>();
   const refreshSession = useCallback(async () => {
@@ -277,9 +279,10 @@ function App() {
   const current = session.accounts.find(account => account.id === selectedId) ?? session.accounts[0];
   return <div className="dashboard">
     <aside className="sidebar"><Brand />
-      <nav aria-label="Studio 메뉴">
+      <nav aria-label="채널 메뉴">
         <button aria-current={view === 'overview' ? 'page' : undefined} onClick={() => setView('overview')}><LayoutDashboard size={19} /> 대시보드</button>
-        <button aria-current={view === 'studio' ? 'page' : undefined} onClick={() => setView('studio')}><Sparkles size={19} /> AI 스튜디오</button>
+        <button aria-current={view === 'instagram' ? 'page' : undefined} onClick={() => setView('instagram')}><Instagram size={19} /> 인스타그램</button>
+        <button aria-current={view === 'naver' ? 'page' : undefined} onClick={() => setView('naver')}><FileText size={19} /> 네이버 블로그</button>
         <button aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}><Settings size={19} /> 계정 설정</button>
       </nav>
       <button className="logout" disabled={busy} onClick={() => void perform(async () => {
@@ -288,19 +291,30 @@ function App() {
     </aside>
     <main className="workspace">
       <header className="workspace-header">
-        <div><h1>{view === 'overview' ? '대시보드' : view === 'studio' ? 'AI 스튜디오' : '계정 설정'}</h1><p>{view === 'overview' ? 'Instagram 계정과 콘텐츠 성과를 살펴보세요.' : view === 'studio' ? '기획, 제작, 게시와 성과를 관리하세요.' : '연결된 Instagram 계정과 인증 상태를 관리하세요.'}</p></div>
-        {view !== 'settings' && current && <label className="account-picker"><Instagram size={17} />
+        <div><h1>{{ overview: '대시보드', instagram: '인스타그램', naver: '네이버 블로그', settings: '계정 설정' }[view]}</h1>
+          <p>{{ overview: '운영할 채널을 선택하세요.', instagram: 'Instagram 게시물과 제작·발행 작업을 관리하세요.',
+            naver: '원고를 저장하고 네이버 예약 등록을 관리하세요.', settings: '연결된 Instagram 계정과 인증 상태를 관리하세요.' }[view]}</p></div>
+        {view === 'instagram' && current && <label className="account-picker"><Instagram size={17} />
           <select aria-label="Instagram 계정" value={current.id} onChange={event => setSelectedId(event.target.value)}>
             {session.accounts.map(account => <option key={account.id} value={account.id}>@{account.username}</option>)}
           </select></label>}
         {view === 'settings' && <button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button>}
       </header>
       {status && <Notice>{status}</Notice>}
-      {!ready && <Notice>Instagram 연결 설정에서 서버와 접속 주소를 확인해 주세요.</Notice>}
-      {view === 'overview' && (current
+      {!ready && view === 'instagram' && <Notice>Instagram 연결 설정에서 서버와 접속 주소를 확인해 주세요.</Notice>}
+      {view === 'overview' && <div className="channel-grid">
+        <button className="panel channel-card" onClick={() => setView('instagram')}><Instagram size={26} /><b>인스타그램</b><span>{current ? '@' + current.username : '계정 연결'} · 콘텐츠·성과·예약</span></button>
+        <button className="panel channel-card" onClick={() => setView('naver')}><FileText size={26} /><b>네이버 블로그</b><span>원고·예약 등록·실행 기록</span></button>
+      </div>}
+      {view === 'naver' && <NaverBlog />}
+      {view === 'instagram' && <div className="filters" aria-label="인스타그램 메뉴">
+        <button aria-pressed={instagramView === 'media'} onClick={() => setInstagramView('media')}>게시물·성과</button>
+        <button aria-pressed={instagramView === 'studio'} onClick={() => setInstagramView('studio')}>AI 스튜디오</button>
+      </div>}
+      {view === 'instagram' && instagramView === 'media' && (current
         ? <AccountContent key={current.id + ':' + current.needsReconnect + ':' + current.expiresAt} account={current} refreshSession={refreshSession} reconnect={ready ? () => start('reconnect', current.id) : openSetup} />
         : <div className="panel empty"><h2>연결된 계정이 없습니다</h2><button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button></div>)}
-      {view === 'studio' && (current ? <ContentStudio key={current.id} account={current} /> : <p className="panel empty">계정 설정에서 Instagram 계정을 먼저 연결해 주세요.</p>)}
+      {view === 'instagram' && instagramView === 'studio' && (current ? <ContentStudio key={current.id} account={current} /> : <p className="panel empty">계정 설정에서 Instagram 계정을 먼저 연결해 주세요.</p>)}
       {view === 'settings' && <section className="panel accounts-list" aria-label="연결된 계정">
         {!session.accounts.length && <p>연결된 계정이 없습니다.</p>}
         {session.accounts.map(account => <div className="account-row" key={account.id}>

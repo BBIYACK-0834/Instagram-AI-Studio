@@ -208,3 +208,26 @@ dialog::backdrop { background: #25183c99; }
 .audience-row { display: grid; grid-template-columns: 65px minmax(0,1fr) 60px; gap: 9px; align-items: center; }
 .audience-row meter { width: 100%; accent-color: var(--accent); }
 .audience-row dd { text-align: right; }
+
+.channel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr)); gap: 16px; }
+.channel-card { display: grid; gap: 8px; justify-items: start; padding: 24px; text-align: left; color: var(--ink); }
+.channel-card:hover { border-color: var(--accent); }
+.channel-card svg { color: var(--accent); }
+.channel-card b { font-size: 1.15rem; }
+.channel-card span, .naver-muted { color: var(--muted); font-size: .9rem; }
+.naver-form { display: grid; gap: 14px; }
+.naver-form h2, .naver-form .studio-toolbar h2 { display: flex; align-items: center; gap: 9px; font-size: 1.18rem; }
+.naver-form label, .naver-pair label { display: grid; gap: 5px; font-weight: 700; }
+.naver-form input, .naver-form textarea, .naver-pair input, .naver-key input { width: 100%; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; font: inherit; font-weight: 400; }
+.naver-form textarea { resize: vertical; }
+.naver-pair, .naver-actions { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.naver-key, .naver-status { background: var(--pale); border-radius: 9px; padding: 12px; margin-top: 8px; }
+.naver-key input { background: white; margin-top: 8px; }
+.naver-posts { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.naver-posts li { display: flex; flex-wrap: wrap; gap: 12px; padding: 12px 0; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.naver-approval { display: grid; gap: 8px; border: 1px solid var(--line); padding: 15px; border-radius: 12px; }
+.naver-preview { max-height: 320px; overflow: auto; background: #f7f6fa; border-radius: 9px; padding: 12px; }
+.naver-preview p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.naver-preview img { display: block; max-width: min(100%, 320px); margin-top: 10px; }
+details.studio-panel summary { cursor: pointer; font-weight: 700; }
+details.studio-panel summary svg { vertical-align: middle; }

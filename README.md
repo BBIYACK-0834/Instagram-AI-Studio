@@ -1,6 +1,6 @@
-# Instagram AI Studio
+# SNS 자동화 플랫폼
 
-React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리에이터용 Instagram 운영 서비스입니다. 초기 테스트 계정은 **@yagi_bbi**입니다.
+React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 SNS 운영 서비스입니다. 인스타그램과 네이버 블로그는 별도 채널이며 처음 연결할 Instagram 계정은 **@yagi_bbi**입니다.
 
 ## 사이트 실행 가이드
 
@@ -11,6 +11,7 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리
 | Studio 화면만 열기 | 1~3단계 |
 | 실제 Instagram 계정 연결 | 1~7단계 |
 | Work 이미지·캡션 전송과 예약 | 아래 **ChatGPT Work에서 이미지 초안 보내기** |
+| 네이버 블로그 예약 등록 | 아래 **네이버 블로그 Playwright 실행기** |
 | 종료 후 다시 실행 또는 업데이트 | 8단계 |
 
 ### 1. 준비 및 코드 내려받기
@@ -23,11 +24,11 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리
 git --version
 docker compose version
 docker info --format '{{.OSType}}'
-git clone --branch integration/work-approval https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
+git clone --branch integration/sns-naver https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
 cd Instagram-AI-Studio
 ```
 
-이미 저장소를 내려받았다면 프로젝트 폴더에서 `git switch integration/work-approval`를 실행합니다. 브랜치가 표시되지 않으면 `git fetch origin`으로 먼저 가져옵니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
+이미 저장소를 내려받았다면 프로젝트 폴더에서 `git fetch origin` 후 `git switch integration/sns-naver`를 실행합니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
 
 ### 2. 로컬 환경변수 만들기
 
@@ -226,6 +227,61 @@ Studio 연결 해제 시 선택한 계정의 로컬 연결과 저장 토큰을 �
 토큰·프로필·미디어 API 호출은 백엔드에서 실행됩니다. 브라우저에는 토큰과 API 요청 원문을 전달하지 않습니다. 사용자별 계정 접근을 서버에서 검사합니다. 웹 세션은 현재 Spring Boot 인스턴스 메모리에 유지되므로 서버 재시작 시 다시 로그인해야 합니다.
 
 인사이트는 `available`(Meta가 숫자를 반환), `unavailable`(해당 요청에 대한 값이 없음), `unsupported`(이 콘텐츠 유형에서 지원하지 않음)으로 분리합니다. 0은 API가 실제로 0을 반환했을 때만 표시합니다. 팔로우 및 프로필 방문은 피드에서 문서상 지원되는 데이터를 요청합니다. 평균 시청 시간은 릴스에서만 요청하며, 시청 유지율은 현재 별도 수치로 표시하지 않습니다. 인사이트 값은 조회 시점의 응답입니다. AI 스튜디오에서 발행한 콘텐츠의 시간별 스냅샷은 **성과·피드백**에서 확인합니다.
+
+## 네이버 블로그 Playwright 실행기
+
+기존 사이트의 **네이버 블로그** 탭에 완성된 제목·본문과 선택 이미지(PNG 또는 JPEG, 4MiB 이하) 한 장을 저장합니다. 한국 시간으로 예약을 지정하고 승인하면 로컬 실행기가 원고를 받아 SmartEditor ONE의 예약 화면을 조작합니다. 지원 범위는 블로그 한 개, 일반 텍스트 원고, 예약 등록입니다. 실제 공개 시각에는 네이버가 게시합니다.
+
+네이버는 공개 글쓰기 API를 종료했고 사전 허락 없는 자동화 게시를 제한합니다. 네이버로부터 자동 제출 허락을 받은 경우 아래 운영 명령의 `--authorized`를 사용하세요. 설치 검증에는 마지막에 있는 로컬 테스트를 사용합니다. [블로그 글쓰기 API 종료](https://developers.naver.com/notice/article/7527) · [네이버 이용약관](https://policy.naver.com/rules/service.html) · [예약 글 도움말](https://help.naver.com/service/5593/contents/15428?lang=ko&osType=PC)
+
+### 설치와 계정 연결
+
+1. 앱을 최신 브랜치에서 `docker compose up --build -d`로 다시 시작합니다. 기존 Instagram 로그인으로 플랫폼에 로그인하면 네이버 블로그 탭을 열 수 있습니다.
+2. 본인 PC에 Python 3.10 이상을 설치합니다. 프로젝트 폴더의 PowerShell에서 다음을 실행합니다. macOS와 Linux에서는 `py` 대신 `python3`를 사용합니다.
+
+```powershell
+py -m pip install -r tools/naver-runner/requirements.txt
+py -m playwright install chromium
+py tools/naver-runner/runner.py login
+```
+
+3. Playwright가 연 창에서 네이버에 직접 로그인합니다. 대상 블로그 글쓰기 화면이 열린 것을 확인하고 터미널에서 Enter를 누릅니다. 이 프로그램이 쓰는 브라우저 프로필은 본인 PC의 사용자 홈 아래 `.sns-naver-playwright`에 저장됩니다.
+4. 앱의 **네이버 블로그 → Playwright 실행기 연결**에서 블로그 주소에 들어 있는 ID를 입력한 뒤 키를 발급합니다. 키는 다음 터미널 입력에 사용합니다. 브라우저 프로필과 키는 개인 PC에서 관리하며 서버나 Git 저장소에 올리지 않습니다.
+
+### 승인한 원고 자동 등록
+
+PowerShell에서 사이트 주소와 비밀 키를 입력합니다. 로컬 실행이면 기본 주소는 `http://localhost:8080`입니다. 서버에 배포한 앱에는 HTTPS 주소를 사용합니다.
+
+```powershell
+$env:SNS_STUDIO_URL = Read-Host '플랫폼 주소'
+$keyInput = Read-Host -AsSecureString '실행기 연결 키'
+$env:SNS_NAVER_RUNNER_KEY = [System.Net.NetworkCredential]::new('', $keyInput).Password
+Remove-Variable keyInput
+py tools/naver-runner/runner.py run --authorized
+```
+
+macOS/Linux의 Bash에서는 다음과 같이 실행합니다.
+
+```bash
+read -r -p '플랫폼 주소: ' SNS_STUDIO_URL
+read -r -s -p '실행기 연결 키: ' SNS_NAVER_RUNNER_KEY
+export SNS_STUDIO_URL SNS_NAVER_RUNNER_KEY
+python3 tools/naver-runner/runner.py run --authorized
+```
+
+1. 네이버 블로그 탭에서 **초안 저장 → 원고 확인 및 예약 → 예약 등록 승인**을 선택합니다. 예약 시각은 한국 시간 기준 미래 시각으로, 10분 단위로 입력합니다.
+2. 실행기가 작업을 가져옵니다. 다른 블로그로 로그인돼 있거나 예약 날짜·시각이 화면에 제대로 표시되지 않으면 예약 버튼을 누르기 전에 중단합니다. 로그인 만료 시에는 실행기를 종료하고 위 `login` 명령을 다시 실행합니다.
+3. 등록 확인 문구가 표시되면 사이트에 **네이버 예약 확인**으로 기록합니다. 확인 문구를 읽지 못하면 **네이버에서 확인 필요**로 표시하며 다시 제출하지 않습니다. 네이버 예약 목록에서 글 제목과 시간을 확인하세요. 이 기록은 예약 등록 상태이며 공개 게시 완료 여부는 네이버에서 확인합니다.
+
+실행기는 로컬 브라우저와 같은 PC에서 켜져 있어야 새 승인 건을 처리할 수 있습니다. 네이버가 이미 등록한 예약은 실행기를 끈 뒤에도 네이버가 게시합니다. 기존 Instagram의 Meta API 예약과 Work 연결은 인스타그램 탭 안에서 이용할 수 있습니다.
+
+### 실계정 없이 테스트
+
+```powershell
+py tools/naver-runner/test_runner.py -v
+```
+
+이 테스트는 로컬의 테스트 편집기에서 제목·본문 입력, 날짜·시각 선택, 예약 결과 확인, 다른 블로그와 날짜 선택 실패 시 중단을 검증합니다. 실제 계정과 스마트에디터의 화면 구성은 별도로 확인해야 합니다. PostgreSQL 연동 테스트는 `STUDIO_DB_TEST=true`를 설정하고 백엔드 폴더에서 `mvn -Dtest=NaverBlogPostgresTest test`로 실행합니다.
 
 ## ChatGPT Work에서 게시물과 성과 보기
 
