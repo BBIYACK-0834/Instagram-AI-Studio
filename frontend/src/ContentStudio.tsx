@@ -177,6 +177,9 @@ export function ContentStudio({ account }: { account: Account }) {
           <button type="button" className="button primary" disabled={working} onClick={() => void perform(async () => {
             setWorkCode(await api(root + '/work-code', { method:'POST' }));
           })}>Work 전송 코드 발급</button>
+          <button type="button" className="button subtle" disabled={working} onClick={() => void perform(async () => {
+            setWorkCode(await api(root + '/work-code?allowPublish=true', { method:'POST' }));
+          }, 'Work에서 최종 승인할 수 있는 코드입니다. 본인의 Work 채팅에서만 사용하세요.')}>Work 게시 승인용 코드 발급</button>
           {workCode && <button type="button" className="button subtle" onClick={() => void perform(async () => {
             await navigator.clipboard.writeText(workCode.code);
           }, '코드를 복사했습니다.')}>코드 복사</button>}

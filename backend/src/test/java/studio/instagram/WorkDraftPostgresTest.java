@@ -23,7 +23,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "STUDIO_WORKER_KEY=work-draft-test-key", "STUDIO_PUBLISH_ENABLED=false",
+        "STUDIO_WORKER_KEY=work-draft-test-key", "STUDIO_PUBLISH_ENABLED=true",
         "studio.automation.initial-delay=PT1H"
 })
 @EnabledIfEnvironmentVariable(named = "STUDIO_DB_TEST", matches = "true")
@@ -55,7 +55,7 @@ class WorkDraftPostgresTest {
         request("POST", "/internal/work-drafts/check", "{}", 404);
         String code = json.readTree(request("POST", root + "/work-code", null, 200).body()).path("code").asText();
         String caption = "일을 잘했더니 주문이 한꺼번에 들어온 날.\n오늘도 수고했어요! 🐥";
-        String id = sendThroughMcp(code, caption);
+        String id = sendThroughMcp(code, caption, false);
         String draftPath = root + "/runs/" + id;
         var list = json.readTree(request("GET", root + "/runs", null, 200).body());
         assertThat(list.size()).isEqualTo(1);
@@ -82,6 +82,14 @@ class WorkDraftPostgresTest {
         engine.tick();
         assertThat(json.readTree(request("GET", draftPath, null, 200).body()).path("state").asText())
                 .isEqualTo("QUEUE_PUBLISH");
+        String approvalCode = json.readTree(request("POST", root + "/work-code?allowPublish=true", null, 200).body())
+                .path("code").asText();
+        String scheduledId = sendThroughMcp(approvalCode, caption, true);
+        var scheduledDraft = json.readTree(request("GET", root + "/runs/" + scheduledId, null, 200).body());
+        assertThat(scheduledDraft.path("state").asText()).isEqualTo("QUEUE_PUBLISH");
+        assertThat(scheduledDraft.path("publish_at").asText()).isNotBlank();
+        assertThat(scheduledDraft.path("events").get(0).path("state").asText()).isEqualTo("QUEUE_PUBLISH");
+        engine.tick();
         verify(instagram, never()).createContainer(any(), anyMap(), any());
         verify(instagram, never()).publish(any(), any(), any());
     }
@@ -104,8 +112,8 @@ class WorkDraftPostgresTest {
         System.out.println(result);
     }
 
-    private String sendThroughMcp(String code, String caption) throws Exception {
-        var builder = new ProcessBuilder("python3", "work_mcp_smoke.py")
+    private String sendThroughMcp(String code, String caption, boolean approve) throws Exception {
+        var builder = new ProcessBuilder("python3", "work_mcp_smoke.py", approve ? "--approve" : "--upload-only")
                 .directory(Path.of("..", "ai").toFile()).redirectErrorStream(true);
         builder.environment().put("STUDIO_BACKEND_URL", origin());
         builder.environment().put("STUDIO_WORKER_KEY", "work-draft-test-key");

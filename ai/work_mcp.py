@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
@@ -11,11 +12,14 @@ from uuid import UUID
 import anyio
 from mcp import types
 from mcp.server.lowlevel import Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from PIL import Image, ImageOps
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
+APP_URI = "ui://studio/work-publish.html"
+APP_MIME = "text/html;profile=mcp-app"
 server = Server("삐야기 Studio 초안함")
 
 
@@ -36,6 +40,18 @@ def studio(path: str, body: dict) -> dict:
         with urlopen(req, timeout=20) as response:
             return json.load(response) if response.status != 204 else {}
     except HTTPError as exc:
+        try:
+            error_code = json.load(exc).get("error")
+        except (ValueError, OSError):
+            error_code = None
+        errors = {
+            "work_publish_grant_invalid": "승인 권한이 있는 유효한 코드가 필요합니다. 게시가 이미 승인됐는지 확인해 주세요.",
+            "publishing_disabled": "Studio의 실제 게시 기능이 꺼져 있습니다.",
+            "invalid_run_state": "이미 예약됐거나 취소된 초안입니다.",
+            "invalid_publish_time": "지금부터 90일 이내의 미래 시간을 지정해 주세요.",
+        }
+        if error_code in errors:
+            raise TransferError(errors[error_code]) from None
         if exc.code == 403:
             raise TransferError("코드가 만료됐거나 이미 사용됐습니다. Studio에서 새 코드를 발급해 주세요.") from None
         raise TransferError("Studio에 저장하지 못했습니다. 응답이 끊긴 경우 초안함을 확인한 뒤 다시 보내세요.") from None
@@ -136,7 +152,71 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
         securitySchemes=[{"type": "noauth"}],
         _meta={"openai/fileParams": ["image"], "securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="prepare_studio_image_publish",
+        title="Instagram 게시 승인 카드 열기",
+        description=(
+            "게시 승인용 코드가 부여된 이미지 초안의 계정·이미지·캡션과 시간을 보여 줍니다. "
+            "지금 게시를 사용자가 명시한 경우에만 publish_at을 생략하고, 그 외에는 타임존이 붙은 예약 시각을 지정합니다. "
+            "이 도구는 게시를 예약하지 않습니다. 사용자에게 카드의 최종 승인 버튼을 안내하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {"draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+                           "publish_at": {"type": "string", "maxLength": 45}},
+            "required": ["draft_code"], "additionalProperties": False,
+        },
+        outputSchema=object_schema({"draftId": "string", "account": "string", "caption": "string",
+                                    "publishAt": ["null", "string"], "publishingEnabled": "boolean"}),
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
+        _meta={"ui": {"resourceUri": APP_URI}, "openai/outputTemplate": APP_URI,
+               "securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="confirm_studio_image_publish",
+        title="사용자가 확인한 Instagram 게시 등록",
+        description="게시 승인 카드에서 사용자가 최종 승인 버튼을 눌렀을 때만 실행됩니다.",
+        inputSchema={
+            "type": "object", "properties": {"approval_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"}},
+            "required": ["approval_code"], "additionalProperties": False,
+        },
+        outputSchema=object_schema({"draftId": "string", "account": "string", "publishAt": "string", "status": "string"}),
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        _meta={"ui": {"visibility": ["app"]}, "openai/visibility": "private", "openai/widgetAccessible": True,
+               "securitySchemes": [{"type": "noauth"}]},
     )]
+
+
+def object_schema(fields: dict) -> dict:
+    return {"type": "object", "properties": {key: {"type": value} for key, value in fields.items()},
+            "required": list(fields), "additionalProperties": False}
+
+
+@server.list_resources()
+async def resources() -> list[types.Resource]:
+    return [types.Resource(uri=APP_URI, name="게시 승인 카드", mimeType=APP_MIME)]
+
+
+@server.read_resource()
+async def read_resource(uri):
+    if str(uri) != APP_URI:
+        raise ValueError("Unknown resource")
+    return [ReadResourceContents(
+        content=Path(__file__).with_name("work_publish.html").read_text(encoding="utf-8"),
+        mime_type=APP_MIME, meta={"ui": {"prefersBorder": True}},
+    )]
+
+
+def prepare_publish(arguments: dict) -> types.CallToolResult:
+    data = studio("/prepare-publish", {"code": arguments["draft_code"], "publishAt": arguments.get("publish_at", "")})
+    metadata = {"approvalCode": data.pop("approvalCode")}
+    with Image.open(io.BytesIO(base64.b64decode(data.pop("jpeg")))) as preview:
+        preview.thumbnail((520, 520))
+        buffer = io.BytesIO()
+        preview.save(buffer, "JPEG", quality=84)
+        metadata["preview"] = base64.b64encode(buffer.getvalue()).decode()
+    return types.CallToolResult(structuredContent=data, _meta=metadata, content=[
+        types.TextContent(type="text", text="게시 내용을 보여 주는 승인 카드입니다. 최종 승인 버튼을 눌러야 등록됩니다.")
+    ])
 
 
 def save_image(arguments: dict) -> dict:
@@ -152,9 +232,17 @@ def save_image(arguments: dict) -> dict:
 
 @server.call_tool()
 async def call_tool(name: str, arguments: dict):
-    if name != "save_studio_image_draft":
-        raise ValueError("Unknown tool")
     try:
+        if name == "prepare_studio_image_publish":
+            return await anyio.to_thread.run_sync(prepare_publish, arguments)
+        if name == "confirm_studio_image_publish":
+            receipt = await anyio.to_thread.run_sync(studio, "/confirm-publish",
+                                                      {"approvalCode": arguments["approval_code"]})
+            return types.CallToolResult(structuredContent=receipt, content=[
+                types.TextContent(type="text", text="게시 대기열에 등록했습니다. Studio에서 실제 게시 결과를 확인할 수 있습니다.")
+            ])
+        if name != "save_studio_image_draft":
+            raise ValueError("Unknown tool")
         result = await anyio.to_thread.run_sync(save_image, arguments)
     except TransferError as exc:
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])

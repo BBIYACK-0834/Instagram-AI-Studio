@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.DateTimeException;
 import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.UUID;
@@ -17,26 +18,27 @@ import org.springframework.stereotype.Service;
 class WorkDrafts {
     private final ContentStudio studio;
     private final String workerKey;
+    private final boolean publishingEnabled;
     private final SecureRandom random = new SecureRandom();
 
-    WorkDrafts(ContentStudio studio, @Value("${STUDIO_WORKER_KEY:}") String workerKey) {
+    WorkDrafts(ContentStudio studio, @Value("${STUDIO_WORKER_KEY:}") String workerKey,
+               @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishingEnabled) {
         this.studio = studio;
         this.workerKey = workerKey;
+        this.publishingEnabled = publishingEnabled;
     }
 
-    Ticket issue(UUID owner, String account) {
+    Ticket issue(UUID owner, String account, boolean allowPublish) {
         if (workerKey.isBlank()) throw new StudioError(HttpStatus.SERVICE_UNAVAILABLE, "worker_not_configured");
         studio.settings(owner, account);
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.db.update("DELETE FROM studio_work_codes WHERE owner_id=? AND account_id=?", owner, account);
-            byte[] secret = new byte[24];
-            random.nextBytes(secret);
-            String code = Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+            String code = randomCode();
             OffsetDateTime expires = ContentStudio.now().plusMinutes(10);
             studio.db.update("""
-                    INSERT INTO studio_work_codes(token_hash,owner_id,account_id,expires_at) VALUES (?,?,?,?)
-                    """, digest(code), owner, account, expires);
+                    INSERT INTO studio_work_codes(token_hash,owner_id,account_id,expires_at,allow_publish) VALUES (?,?,?,?,?)
+                    """, digest(code), owner, account, expires, allowPublish);
             return new Ticket(code, expires);
         });
     }
@@ -58,7 +60,7 @@ class WorkDrafts {
             studio.config(initial.owner(), initial.account(), true);
             Target account = target(code, true);
             UUID id = insert(account, body);
-            studio.db.update("UPDATE studio_work_codes SET consumed_at=now() WHERE token_hash=?", digest(code));
+            studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
     }
@@ -110,6 +112,84 @@ class WorkDrafts {
         return id;
     }
 
+    PublishPreview prepare(String code, String when) {
+        requireCodeFormat(code);
+        OffsetDateTime at = when.isBlank() ? null : parsePublishTime(when);
+        return studio.tx.execute(status -> {
+            PublishGrant first = grant("token_hash", code, false);
+            studio.config(first.owner(), first.account(), true);
+            PublishGrant current = grant("token_hash", code, true);
+            var run = studio.run(current.owner(), current.account(), current.draft());
+            ContentStudio.requireState((String) run.get("state"), "WORK_DRAFT");
+            JsonNode plan = (JsonNode) run.get("plan");
+            String nonce = randomCode();
+            studio.db.update("""
+                    UPDATE studio_work_codes
+                       SET approval_hash=?, approval_expires_at=least(expires_at, now()+interval '5 minutes'),
+                           requested_publish_at=?
+                     WHERE token_hash=?
+                    """, digest(nonce), at, digest(code));
+            return new PublishPreview(current.draft(), current.username(), plan.path("caption").asText(), at,
+                    nonce, Base64.getEncoder().encodeToString(image(current.draft())), publishingEnabled);
+        });
+    }
+
+    PublishReceipt confirm(String nonce) {
+        if (!publishingEnabled) throw new StudioError(HttpStatus.CONFLICT, "publishing_disabled");
+        requireCodeFormat(nonce);
+        PublishGrant first = grant("approval_hash", nonce, false);
+        return studio.tx.execute(status -> {
+            studio.config(first.owner(), first.account(), true);
+            PublishGrant current = grant("approval_hash", nonce, true);
+            OffsetDateTime at = current.requested() == null ? ContentStudio.now().plusSeconds(5)
+                    : parsePublishTime(current.requested().toString());
+            studio.action(current.owner(), current.account(), current.draft(), "approve-publish",
+                    studio.json.createObjectNode().put("publishAt", at.toString()));
+            studio.db.update("""
+                    UPDATE studio_work_codes SET approval_hash=NULL,approval_expires_at=NULL
+                     WHERE approval_hash=?
+                    """, digest(nonce));
+            return new PublishReceipt(current.draft(), current.username(), at, "QUEUE_PUBLISH");
+        });
+    }
+
+    private PublishGrant grant(String field, String code, boolean lock) {
+        String predicate = switch (field) {
+            case "token_hash" -> "c.token_hash=?";
+            case "approval_hash" -> "c.approval_hash=? AND c.approval_expires_at>now()";
+            default -> throw new IllegalArgumentException("Unsupported grant");
+        };
+        return studio.db.query("""
+                SELECT c.owner_id,c.account_id,c.draft_id,i.username,c.requested_publish_at
+                FROM studio_work_codes c JOIN instagram_accounts i
+                    ON i.owner_id=c.owner_id AND i.instagram_id=c.account_id
+                WHERE c.expires_at>now() AND c.allow_publish AND c.draft_id IS NOT NULL AND
+                """ + predicate + (lock ? " FOR UPDATE OF c, i" : ""),
+                (rs, row) -> new PublishGrant(rs.getObject(1, UUID.class), rs.getString(2),
+                        rs.getObject(3, UUID.class), rs.getString(4), rs.getObject(5, OffsetDateTime.class)),
+                digest(code)).stream().findFirst()
+                .orElseThrow(() -> new StudioError(HttpStatus.FORBIDDEN, "work_publish_grant_invalid"));
+    }
+
+    private OffsetDateTime parsePublishTime(String value) {
+        try {
+            OffsetDateTime at = OffsetDateTime.parse(value);
+            OffsetDateTime now = ContentStudio.now();
+            if (at.isAfter(now) && !at.isAfter(now.plusDays(90))) return at;
+        } catch (DateTimeException ignored) { }
+        throw ContentStudio.bad("invalid_publish_time");
+    }
+
+    private String randomCode() {
+        byte[] secret = new byte[24];
+        random.nextBytes(secret);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
+    }
+
+    private void requireCodeFormat(String code) {
+        if (!code.matches("[A-Za-z0-9_-]{32}")) throw invalidCode();
+    }
+
     byte[] image(UUID id) {
         return studio.db.query("SELECT jpeg FROM studio_work_images WHERE run_id=?",
                 (rs, row) -> rs.getBytes(1), id).stream().findFirst().orElse(null);
@@ -121,7 +201,7 @@ class WorkDrafts {
     }
 
     private Target target(String code, boolean lock) {
-        if (!code.matches("[A-Za-z0-9_-]{32}")) throw invalidCode();
+        requireCodeFormat(code);
         return studio.db.query("""
                 SELECT c.owner_id,c.account_id FROM studio_work_codes c
                 JOIN instagram_accounts i ON i.owner_id=c.owner_id AND i.instagram_id=c.account_id
@@ -144,5 +224,9 @@ class WorkDrafts {
     }
 
     record Ticket(String code, OffsetDateTime expiresAt) {}
+    record PublishPreview(UUID draftId, String account, String caption, OffsetDateTime publishAt,
+                          String approvalCode, String jpeg, boolean publishingEnabled) {}
+    record PublishReceipt(UUID draftId, String account, OffsetDateTime publishAt, String status) {}
+    private record PublishGrant(UUID owner, String account, UUID draft, String username, OffsetDateTime requested) {}
     private record Target(UUID owner, String account) {}
 }

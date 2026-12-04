@@ -23,11 +23,11 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 크리
 git --version
 docker compose version
 docker info --format '{{.OSType}}'
-git clone --branch integration/work-drafts https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
+git clone --branch integration/work-approval https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
 cd Instagram-AI-Studio
 ```
 
-이미 저장소를 내려받았다면 프로젝트 폴더에서 `git switch integration/work-drafts`를 실행합니다. 브랜치가 표시되지 않으면 `git fetch origin`으로 먼저 가져옵니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
+이미 저장소를 내려받았다면 프로젝트 폴더에서 `git switch integration/work-approval`를 실행합니다. 브랜치가 표시되지 않으면 `git fetch origin`으로 먼저 가져옵니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
 
 ### 2. 로컬 환경변수 만들기
 
@@ -161,8 +161,8 @@ docker compose down
 다시 시작할 때는 `docker compose up -d`를 실행합니다. 새 터널 주소를 쓰면 4~6단계에 따라 콜백을 갱신합니다. 최신 브랜치 코드를 적용하려면 아래 명령을 사용합니다.
 
 ```text
-git switch integration/work-drafts
-git pull --ff-only origin integration/work-drafts
+git switch integration/work-approval
+git pull --ff-only origin integration/work-approval
 docker compose up --build -d
 ```
 
@@ -244,6 +244,23 @@ MCP 연결 메뉴 또는 쓰기 도구를 사용할 수 없는 경우 Work에서
 
 지원 형식은 정지 PNG, JPEG, WebP입니다. MCP 첨부는 12MiB 이하, Studio에서 직접 선택하는 파일은 4MiB 이하입니다. Studio는 이미지를 JPEG로 변환하고 세로·가로 비율이 발행 범위를 벗어나면 흰 여백을 추가합니다. 캡션은 최대 2,200자입니다. 첫 연동은 이미지 한 장이며, Work에서 캐러셀·릴스 전송은 다음 확장 범위입니다.
 
+### Work 채팅에서 최종 승인하기
+
+맞춤 MCP 쓰기와 대화 내 앱 화면을 지원하는 워크스페이스에서 기존 Studio 플러그인의 도구 목록을 새로 고칩니다. 아래 자동 발행 설정도 완료해야 실제 승인 버튼이 활성화됩니다.
+
+1. Studio에서 대상 계정을 확인하고 **Work 게시 승인용 코드 발급**을 누릅니다. 이 코드는 10분 동안 유효하고 초안 한 건에만 적용됩니다. 새 코드를 발급하면 같은 계정의 이전 코드가 무효가 됩니다. 평소에 초안 저장까지만 맡길 때는 **Work 전송 코드 발급**을 사용합니다.
+2. Work에서 이미지와 캡션을 보낸 뒤 원하는 게시 시간을 요청합니다. 예를 들어 “이 초안을 내일 저녁 8시 한국 시간에 게시할 수 있게 승인 카드를 열어줘”라고 입력합니다. 즉시 게시를 원하면 “지금 게시 승인 카드를 열어줘”라고 요청합니다.
+3. 채팅의 **Instagram 게시 승인** 카드에 표시된 계정, 이미지, 캡션과 시각을 확인합니다. 직접 **최종 승인 및 예약** 또는 **최종 승인 및 바로 게시**를 누릅니다. 카드만 열면 초안은 그대로 유지됩니다. 승인 후에는 Studio 게시 대기열에 등록되며, 실제 Meta 응답은 기존 게시 일정과 실행 기록에 남습니다.
+
+승인 카드는 발급 후 최대 5분 동안 유효합니다. 새 카드를 열면 이전 카드의 승인은 무효가 됩니다. 동일 카드는 한 번만 승인할 수 있습니다. 일반 전송 코드로 게시를 예약할 수 없으며, 카드가 지원되지 않는 호스트에서는 Studio에서 승인합니다. 실제 채팅 호스트의 도구 등록과 카드 렌더링은 연결한 워크스페이스에서 확인하세요.
+
+#### 하루 한 건 반복 운영
+
+ChatGPT 예약 작업은 매일 주제·대본·캡션 초안을 준비하거나 제작을 알리는 데 활용할 수 있습니다. 이 앱의 Work 연동은 유효한 승인용 코드와 직접 클릭을 전제로 하므로 예약 작업만으로 이미지 생성부터 실계정 발행까지 무인으로 이어지지 않습니다. 승인한 게시물은 Studio에서 날짜를 나눠 예약할 수 있고, 정해진 시점에는 Studio 서버가 처리하므로 ChatGPT 창을 열어둘 필요가 없습니다.
+
+- [ChatGPT 예약 작업](https://help.openai.com/ko-kr/articles/10291617)
+- [맞춤 MCP 연결 및 지원 요금제](https://help.openai.com/ko-kr/articles/12584461)
+
 ### 자동 발행 설정 후 예약하기
 
 1. Meta 앱에서 `instagram_business_content_publishing`을 준비합니다. Google Cloud Storage 비공개 버킷과 대상 객체를 업로드·읽을 수 있는 발행용 서비스 계정을 준비합니다. 서버의 `.env`에 `STUDIO_GCS_BUCKET`과 서비스 계정 JSON 파일의 절대 경로 `STUDIO_GCS_KEY_FILE`을 넣습니다. Compose의 AI 워커가 읽을 수 있도록 파일 권한을 설정합니다.
@@ -263,7 +280,7 @@ docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
 
 ### 테스트 실행
 
-백엔드의 `WorkDraftPostgresTest`는 테스트 PostgreSQL 환경과 `STUDIO_WORK_TEST_IMAGE`(로컬 이미지 절대 경로)가 있을 때 실행합니다. Python 워커 의존성을 설치하고 백엔드 폴더에서 `STUDIO_DB_TEST=true mvn -Dtest=WorkDraftPostgresTest test`를 실행합니다. 테스트는 MCP 도구 검색·전송, 실제 DB 저장, 원본 캡션, 사용자 인증 기반 미리보기, 코드 재사용 차단, 예약 승인을 확인합니다. 로컬 테스트에서는 ChatGPT 첨부 서버의 다운로드 응답과 Instagram 인증을 테스트 입력으로 대체하며 실제 Meta 게시 요청을 보내지 않습니다.
+백엔드의 `WorkDraftPostgresTest`는 테스트 PostgreSQL 환경과 `STUDIO_WORK_TEST_IMAGE`(로컬 이미지 절대 경로)가 있을 때 실행합니다. Python 워커 의존성을 설치하고 백엔드 폴더에서 `STUDIO_DB_TEST=true mvn -Dtest=WorkDraftPostgresTest test`를 실행합니다. 테스트는 MCP 도구 검색·전송, 실제 DB 저장, 원본 캡션, 사용자 인증 기반 미리보기, 업로드 전용 코드의 게시 거부, 이전 카드·중복 승인 차단, 게시 대기열 등록을 확인합니다. 로컬 테스트에서는 ChatGPT 첨부 서버의 다운로드 응답과 Instagram 인증을 테스트 입력으로 대체하며 실제 Meta 게시 요청을 보내지 않습니다.
 
 ### 성과 수집 및 다음 콘텐츠 피드백
 

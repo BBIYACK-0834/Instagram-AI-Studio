@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root { color-scheme: light dark; font: 15px/1.5 system-ui,sans-serif; }
+  body { margin: 0; }
+  main { padding: 16px 18px; border: 1px solid #80808055; border-radius: 14px; }
+  h2, p { margin: 0 0 10px; } h2 { font-size: 1.15rem; }
+  img { display: block; max-width: 100%; max-height: 290px; border-radius: 8px; margin: 0 auto 12px; }
+  img[hidden] { display: none; }
+  #caption { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+  button { background: #4841a5; color: white; padding: 8px 14px; font: inherit; font-weight: 600; border: 0; border-radius: 8px; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  #status { margin-top: 8px; }
+</style>
+<main>
+  <h2>Instagram 게시 승인</h2>
+  <p id="destination">초안을 불러오는 중입니다.</p>
+  <img id="image" alt="Instagram 게시 이미지 미리보기" hidden>
+  <p id="caption"></p>
+  <button id="approve" type="button" disabled>최종 승인</button>
+  <p id="status" role="status"></p>
+</main>
+<script>
+(() => {
+  const el = id => document.getElementById(id);
+  const button = el('approve');
+  const pending = new Map();
+  let sequence = 0, approvalCode, draftId, connected = false;
+  const time = new Intl.DateTimeFormat('ko-KR', {
+    timeZone: 'Asia/Seoul', dateStyle: 'long', timeStyle: 'short'
+  });
+  function request(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('응답을 확인하지 못했습니다.'));
+      }, 15000);
+      pending.set(id, message => {
+        clearTimeout(timeout);
+        message.error ? reject(new Error('요청을 완료하지 못했습니다.')) : resolve(message.result);
+      });
+      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+  }
+  function render(result) {
+    const data = result?.structuredContent;
+    const metadata = result?._meta;
+    if (!data?.draftId || !data?.account || !metadata?.approvalCode) return;
+    draftId = data.draftId;
+    approvalCode = metadata.approvalCode;
+    const when = data.publishAt ? time.format(new Date(data.publishAt)) + ' (KST)' : '승인 후 바로 게시 대기열에 추가';
+    el('destination').textContent = '@' + data.account + ' · ' + when;
+    el('caption').textContent = data.caption;
+    if (/^[A-Za-z0-9+/]+={0,2}$/.test(metadata.preview || '')) {
+      el('image').src = 'data:image/jpeg;base64,' + metadata.preview;
+      el('image').hidden = false;
+    }
+    button.textContent = data.publishAt ? '최종 승인 및 예약' : '최종 승인 및 바로 게시';
+    button.disabled = !data.publishingEnabled;
+    el('status').textContent = data.publishingEnabled ? '' : 'Studio의 실제 게시 기능이 꺼져 있습니다.';
+  }
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+    const message = event.data;
+    if (message.method === 'ui/notifications/tool-result') render(message.params);
+    if (pending.has(message.id)) {
+      const callback = pending.get(message.id);
+      pending.delete(message.id);
+      callback(message);
+    }
+  });
+  button.addEventListener('click', async event => {
+    if (!event.isTrusted || !approvalCode || button.disabled) return;
+    button.disabled = true;
+    el('status').textContent = '게시 일정을 등록하는 중입니다.';
+    try {
+      const name = 'confirm_studio_image_publish';
+      const args = { approval_code: approvalCode };
+      const raw = !connected && window.openai?.callTool ? await window.openai.callTool(name, args)
+        : await request('tools/call', { name, arguments: args });
+      const response = raw?.mcp_tool_result ?? raw?.call_tool_result ?? raw;
+      const receipt = response?.structuredContent;
+      if (response.isError || receipt?.draftId !== draftId || receipt?.status !== 'QUEUE_PUBLISH') {
+        throw new Error(response.content?.find(item => item.type === 'text')?.text || '예약 결과를 확인할 수 없습니다.');
+      }
+      approvalCode = undefined;
+      el('status').textContent = '게시 대기열에 등록했습니다. ' + time.format(new Date(receipt.publishAt)) + ' (KST)';
+    } catch (error) {
+      el('status').textContent = error.message + ' Studio 게시 일정에서 확인해 주세요.';
+      button.disabled = false;
+    }
+  });
+  if (window.openai?.toolOutput) {
+    const metadata = window.openai.toolResponseMetadata;
+    render(metadata?.mcp_tool_result ?? metadata?.call_tool_result ??
+      { structuredContent: window.openai.toolOutput, _meta: metadata });
+  }
+  request('ui/initialize', {
+    appInfo: { name: '삐야기 Studio 게시 승인', version: '1.0.0' },
+    appCapabilities: {},
+    protocolVersion: '2026-01-26'
+  }).then(() => {
+    connected = true;
+    window.parent.postMessage({jsonrpc:'2.0', method:'ui/notifications/initialized'}, '*');
+    new ResizeObserver(([entry]) => {
+      window.parent.postMessage({ jsonrpc:'2.0', method:'ui/notifications/size-changed',
+        params:{height:Math.ceil(entry.target.getBoundingClientRect().height)} }, '*');
+    }).observe(document.querySelector('main'));
+  }).catch(() => {});
+})();
+</script>
+</html>

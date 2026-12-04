@@ -65,8 +65,9 @@ class ContentStudioController {
     }
 
     @PostMapping(value = "/work-code", headers = "X-Studio-Request=1")
-    WorkDrafts.Ticket issueWorkCode(HttpServletRequest request, @PathVariable String account) {
-        return drafts.issue(StudioController.requireUser(request), account);
+    WorkDrafts.Ticket issueWorkCode(HttpServletRequest request, @PathVariable String account,
+                                   @RequestParam(defaultValue = "false") boolean allowPublish) {
+        return drafts.issue(StudioController.requireUser(request), account, allowPublish);
     }
 
     @PostMapping(value = "/work-drafts", headers = "X-Studio-Request=1")
