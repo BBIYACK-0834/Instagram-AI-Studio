@@ -10,9 +10,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/internal/work-drafts")
 class WorkDraftInternalController {
     private final WorkDrafts drafts;
+    private final WorkInsights insights;
 
-    WorkDraftInternalController(WorkDrafts drafts) {
+    WorkDraftInternalController(WorkDrafts drafts, WorkInsights insights) {
         this.drafts = drafts;
+        this.insights = insights;
     }
 
     @PostMapping("/check")
@@ -42,6 +44,21 @@ class WorkDraftInternalController {
                                       @RequestBody JsonNode body) {
         drafts.authenticate(key);
         return drafts.confirm(body.path("approvalCode").asText());
+    }
+
+    @PostMapping("/media-list")
+    WorkInsights.MediaList media(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+                                 @RequestBody JsonNode body) {
+        drafts.authenticate(key);
+        return insights.media(body.path("code").asText(), body.path("cursor").asText(null),
+                body.path("format").asText("all"));
+    }
+
+    @PostMapping("/media-insights")
+    WorkInsights.Report insights(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+                                 @RequestBody JsonNode body) {
+        drafts.authenticate(key);
+        return insights.report(body.path("code").asText(), body.path("mediaId").asText());
     }
 
     @ExceptionHandler(StudioError.class)

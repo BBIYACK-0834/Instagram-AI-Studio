@@ -36,6 +36,7 @@ def studio(path: str, body: dict) -> dict:
         "Content-Type": "application/json",
         "X-Studio-Worker": key,
     })
+    reading = path in ("/media-list", "/media-insights")
     try:
         with urlopen(req, timeout=20) as response:
             return json.load(response) if response.status != 204 else {}
@@ -49,13 +50,23 @@ def studio(path: str, body: dict) -> dict:
             "publishing_disabled": "Studio의 실제 게시 기능이 꺼져 있습니다.",
             "invalid_run_state": "이미 예약됐거나 취소된 초안입니다.",
             "invalid_publish_time": "지금부터 90일 이내의 미래 시간을 지정해 주세요.",
+            "invalid_work_read_code": "조회 코드가 만료됐거나 해제됐습니다. Studio의 성과·피드백에서 새 코드를 발급해 주세요.",
+            "instagram_permission_missing": "Meta에서 승인한 인사이트 권한을 확인해 주세요.",
+            "instagram_reconnect_required": "Studio에서 Instagram 계정을 다시 연결해 주세요.",
+            "instagram_rate_limited": "Instagram API 요청 한도에 도달했습니다. 잠시 후 다시 조회해 주세요.",
+            "media_not_owned": "연결된 Instagram 계정의 콘텐츠만 조회할 수 있습니다.",
+            "media_type_unsupported": "이 콘텐츠 유형은 Instagram 인사이트 조회를 지원하지 않습니다.",
         }
         if error_code in errors:
             raise TransferError(errors[error_code]) from None
+        if reading:
+            raise TransferError("Studio에서 게시물이나 성과를 조회할 수 없습니다. 사이트에서 계정 연결 상태를 확인해 주세요.") from None
         if exc.code == 403:
             raise TransferError("코드가 만료됐거나 이미 사용됐습니다. Studio에서 새 코드를 발급해 주세요.") from None
         raise TransferError("Studio에 저장하지 못했습니다. 응답이 끊긴 경우 초안함을 확인한 뒤 다시 보내세요.") from None
     except (URLError, OSError, ValueError):
+        if reading:
+            raise TransferError("Studio 조회 응답을 받지 못했습니다. 잠시 후 다시 조회해 주세요.") from None
         raise TransferError("Studio 응답을 확인할 수 없습니다. 초안함을 확인한 뒤 다시 보내세요.") from None
 
 
@@ -183,7 +194,32 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
         _meta={"ui": {"visibility": ["app"]}, "openai/visibility": "private", "openai/widgetAccessible": True,
                "securitySchemes": [{"type": "noauth"}]},
+    ), read_tool(
+        "list_studio_instagram_media", "Instagram 게시물·릴스 목록 조회",
+        "Studio에 연결된 계정의 기존 게시물·릴스를 조회합니다. ID, 캡션, 게시일, Instagram 원본과 "
+        "이미지 미리보기 링크를 반환합니다. format은 페이지 안에서 필터링합니다. "
+        "빈 페이지여도 nextCursor가 있으면 다음 페이지를 조회할 수 있습니다.",
+        {"format": {"enum": ["all", "feed", "reels"]}, "cursor": {"type": "string", "maxLength": 2048}},
+    ), read_tool(
+        "get_studio_instagram_insights", "Instagram 게시물 성과 조회",
+        "목록에서 반환된 Instagram 게시물 ID의 현재 성과와 Studio가 실제 저장한 1시간·24시간·72시간·7일 "
+        "성과 기록을 조회합니다. unavailable은 값 없음, unsupported는 미지원입니다. "
+        "이전 시점의 누락된 기록이나 숫자를 추정하지 마세요. 평균 시청 시간은 밀리초 단위입니다.",
+        {"media_id": {"type": "string", "pattern": "^[0-9]{1,40}$"}}, required=("media_id",),
     )]
+
+
+def read_tool(name: str, title: str, description: str, fields: dict, required: tuple = ()) -> types.Tool:
+    return types.Tool(
+        name=name, title=title, description=description,
+        inputSchema={"type": "object", "properties": {
+            "read_code": {"type": "string", "pattern": "^wir_[A-Za-z0-9_-]{32}$"},
+            **fields,
+        }, "required": ["read_code", *required], "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    )
 
 
 def object_schema(fields: dict) -> dict:
@@ -233,6 +269,20 @@ def save_image(arguments: dict) -> dict:
 @server.call_tool()
 async def call_tool(name: str, arguments: dict):
     try:
+        if name == "list_studio_instagram_media":
+            page = await anyio.to_thread.run_sync(studio, "/media-list", {
+                "code": arguments["read_code"], "cursor": arguments.get("cursor"), "format": arguments.get("format", "all"),
+            })
+            return types.CallToolResult(structuredContent=page, content=[
+                types.TextContent(type="text", text=f"이 페이지에서 게시물·릴스 {len(page['items'])}건을 조회했습니다.")
+            ])
+        if name == "get_studio_instagram_insights":
+            report = await anyio.to_thread.run_sync(studio, "/media-insights", {
+                "code": arguments["read_code"], "mediaId": arguments["media_id"],
+            })
+            return types.CallToolResult(structuredContent=report, content=[
+                types.TextContent(type="text", text="현재 인사이트 응답과 Studio에 저장된 성과 기록입니다.")
+            ])
         if name == "prepare_studio_image_publish":
             return await anyio.to_thread.run_sync(prepare_publish, arguments)
         if name == "confirm_studio_image_publish":

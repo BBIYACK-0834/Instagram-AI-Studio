@@ -28,12 +28,12 @@ async def smoke(url: str, code: str, caption: str, approval: bool) -> str:
                 streamable_http_client(url, http_client=http) as (read, write, _)):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            descriptor = (await session.list_tools()).tools
-            assert {tool.name for tool in descriptor} == {
+            descriptor = {tool.name: tool for tool in (await session.list_tools()).tools}
+            assert set(descriptor) >= {
                 "save_studio_image_draft", "prepare_studio_image_publish", "confirm_studio_image_publish",
             }
-            assert descriptor[2].meta["ui"]["visibility"] == ["app"]
-            assert descriptor[0].meta["openai/fileParams"] == ["image"]
+            assert descriptor["confirm_studio_image_publish"].meta["ui"]["visibility"] == ["app"]
+            assert descriptor["save_studio_image_draft"].meta["openai/fileParams"] == ["image"]
             arguments = {"image": {"file_id": "work-selected-image",
                                     "download_url": "https://files.oaiusercontent.com/work-selected-image"},
                          "draft_code": code, "caption": caption}
@@ -83,19 +83,58 @@ async def smoke(url: str, code: str, caption: str, approval: bool) -> str:
             return draft
 
 
+async def insights_smoke(url: str, code: str, old_code: str) -> str:
+    async with (httpx.AsyncClient(trust_env=False) as http,
+                streamable_http_client(url, http_client=http) as (read, write, _)):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            listing = "list_studio_instagram_media"
+            insights = "get_studio_instagram_insights"
+            tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+            assert tools[listing].annotations.readOnlyHint and tools[insights].annotations.readOnlyHint
+            page_args = {"read_code": code, "format": "reels"}
+            first = await session.call_tool(listing, page_args)
+            assert not first.isError, first.content
+            page = first.structuredContent
+            assert page["account"] == "yagi_bbi" and page["nextCursor"] == "next-page"
+            assert [item["id"] for item in page["items"]] == ["9001"]
+            assert page["items"][0]["previewImageUrl"] == "https://cdn.example.com/reel.jpg"
+            assert page["items"][0]["permalink"] == "https://www.instagram.com/reel/example/"
+            last = await session.call_tool(listing, {**page_args, "cursor": page["nextCursor"]})
+            assert not last.isError and last.structuredContent["items"][0]["id"] == "9004"
+            assert last.structuredContent["nextCursor"] is None
+            result = await session.call_tool(insights, {"read_code": code, "media_id": "9001"})
+            assert not result.isError, result.content
+            data = result.structuredContent
+            assert data["fetchedAt"] and data["studioPublished"]
+            assert data["currentMetrics"]["shares"] == {"value": 0, "status": "available"}
+            assert data["currentMetrics"]["saved"] == {"value": None, "status": "unavailable"}
+            assert data["currentMetrics"]["retention_rate"] == {"value": None, "status": "unsupported"}
+            assert [snapshot["ageHours"] for snapshot in data["snapshots"]] == [24]
+            assert data["snapshots"][0]["metrics"]["views"]["value"] == 17
+            external = await session.call_tool(insights, {"read_code": code, "media_id": "9002"})
+            assert not external.isError and not external.structuredContent["studioPublished"]
+            assert external.structuredContent["snapshots"] == []
+            assert (await session.call_tool(insights, {"read_code": code, "media_id": "9003"})).isError
+            assert (await session.call_tool(listing, {"read_code": old_code})).isError
+            assert (await session.call_tool("prepare_studio_image_publish", {"draft_code": code})).isError
+            return "MCP insights and snapshots passed"
+
+
 if __name__ == "__main__":
-    file = Path(os.environ["STUDIO_WORK_TEST_IMAGE"])
     code = sys.stdin.readline().strip()
-    caption = sys.stdin.read()
-    raw = file.read_bytes()
-    real_validate = work_mcp.check_url
+    if "--insights" in sys.argv:
+        old_code = sys.stdin.readline().strip()
+    else:
+        caption = sys.stdin.read()
+        raw = Path(os.environ["STUDIO_WORK_TEST_IMAGE"]).read_bytes()
 
-    def selected_download(url: str) -> bytes:
-        real_validate(url)
-        assert url == "https://files.oaiusercontent.com/work-selected-image"
-        return raw
+        def selected_download(url: str) -> bytes:
+            work_mcp.check_url(url)
+            assert url == "https://files.oaiusercontent.com/work-selected-image"
+            return raw
 
-    work_mcp.download = selected_download
+        work_mcp.download = selected_download
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         host, port = sock.getsockname()
@@ -108,7 +147,11 @@ if __name__ == "__main__":
                 break
             time.sleep(.05)
         try:
-            print(asyncio.run(smoke(f"http://{host}:{port}/mcp", code, caption, "--approve" in sys.argv)))
+            url = f"http://{host}:{port}/mcp"
+            if "--insights" in sys.argv:
+                print(asyncio.run(insights_smoke(url, code, old_code)))
+            else:
+                print(asyncio.run(smoke(url, code, caption, "--approve" in sys.argv)))
         finally:
             uv.should_exit = True
             thread.join(timeout=10)

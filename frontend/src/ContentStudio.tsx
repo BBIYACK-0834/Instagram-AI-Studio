@@ -92,6 +92,7 @@ export function ContentStudio({ account }: { account: Account }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [workCode, setWorkCode] = useState<{code:string;expiresAt:string}>();
+  const [readCode, setReadCode] = useState<{code:string;expiresAt:string}>();
   const [selectedImage, setSelectedImage] = useState<File>();
   const [draftCaption, setDraftCaption] = useState('');
   const [sources, setSources] = useState<Evidence[]>([]);
@@ -257,6 +258,20 @@ export function ContentStudio({ account }: { account: Account }) {
     {section === 'library' && <RunList runs={runs} select={select} />}
     {section === 'calendar' && <Calendar runs={runs} select={select} />}
     {section === 'analysis' && <div className="studio-stack">
+      <section className="panel studio-panel">
+        <div className="studio-toolbar">
+          <div><h2>Work에서 게시물 성과 조회</h2><p>이 계정의 게시물과 성과를 읽는 코드입니다. 발급 후 30분 동안 사용할 수 있습니다.</p></div>
+          <button className="button subtle" disabled={working} onClick={() => void perform(async () => {
+            setReadCode(await api(root + '/work-read-code', { method:'POST' }));
+          })}>Work 조회 코드 발급</button>
+          <button className="button subtle" disabled={working} onClick={() => void perform(async () => {
+            await api(root + '/work-read-code', { method:'DELETE' });
+            setReadCode(undefined);
+          }, 'Work 조회 코드를 해제했습니다.')}>조회 코드 해제</button>
+        </div>
+        {readCode && <p>본인의 Work 채팅에서 사용하세요. <code>{readCode.code}</code>
+          {' · '}만료 {new Date(readCode.expiresAt).toLocaleString('ko-KR', { timeZone:'Asia/Seoul' })} (한국 시간)</p>}
+      </section>
       <section className="panel studio-panel">
         <div className="studio-toolbar"><div><h2>팔로워 연령대</h2><p>Instagram이 제공한 연령대별 팔로워 집계입니다.</p></div>
           <button className="button subtle" disabled={working} onClick={() => void perform(async () => {

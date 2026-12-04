@@ -5,7 +5,7 @@ import {
   ImageIcon, Instagram, LayoutDashboard, LogOut, Plus, RefreshCw, Settings, Sparkles, X,
 } from 'lucide-react';
 import { api, errorMessage, instagramLink, mediaLink, nextPage } from './api';
-import type { Account, Insights, Media, Page, Profile, Session } from './api';
+import type { Account, Media, Page, PerformanceReport, Profile, Session } from './api';
 import { InstagramSetup, instagramSetupState } from './InstagramSetup';
 import { ContentStudio } from './ContentStudio';
 import './style.css';
@@ -84,7 +84,7 @@ function Preview({ media, full = false }: { media: Media; full?: boolean }) {
 
 function InsightDialog({ media, account, close }: { media: Media; account: Account; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [insights, setInsights] = useState<Insights>();
+  const [report, setReport] = useState<PerformanceReport>();
   const [failure, setFailure] = useState('');
   useEffect(() => {
     dialog.current?.showModal();
@@ -92,11 +92,22 @@ function InsightDialog({ media, account, close }: { media: Media; account: Accou
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    api<Insights>('/accounts/' + account.id + '/media/' + media.id + '/insights', { signal: controller.signal })
-      .then(setInsights).catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error)); });
+    api<PerformanceReport>('/accounts/' + account.id + '/studio/media/' + media.id + '/performance', { signal: controller.signal })
+      .then(setReport).catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error)); });
     return () => controller.abort();
   }, [account.id, media.id]);
   const permalink = instagramLink(media.permalink);
+  const insights = report?.currentMetrics;
+  function downloadPerformance(value: PerformanceReport) {
+    const data = { account: '@' + account.username, caption: media.caption, publishedAt: media.timestamp,
+      mediaType: media.media_type, productType: media.media_product_type, permalink, ...value };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type:'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'instagram-performance-' + media.id + '.json';
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   return <dialog ref={dialog} onCancel={event => { event.preventDefault(); close(); }} aria-labelledby="insight-title">
     <div className="dialog-header"><h2 id="insight-title">콘텐츠 인사이트</h2><button type="button" className="icon-button" aria-label="닫기" onClick={close}><X size={22} /></button></div>
     <div className="dialog-layout">
@@ -105,13 +116,17 @@ function InsightDialog({ media, account, close }: { media: Media; account: Accou
         <div className="dialog-meta"><b>@{account.username}</b>{permalink && <a href={permalink} target="_blank" rel="noreferrer">Instagram에서 보기 <ExternalLink size={14} /></a>}</div>
         {media.caption && <p className="dialog-caption">{media.caption}</p>}
         {failure && <Notice>{failure}</Notice>}
-        {!failure && !insights && <p role="status">인사이트를 불러오는 중…</p>}
+        {!failure && !report && <p role="status">인사이트를 불러오는 중…</p>}
+        {report?.currentError && <Notice>{errorMessage(report.currentError)}</Notice>}
         {insights && <dl className="metric-list">{Object.entries(metrics).map(([key, label]) => {
           const metric = insights[key];
           return <div key={key}><dt>{label}</dt><dd>{metric?.status === 'available'
             ? key === 'ig_reels_avg_watch_time' ? number.format((metric.value ?? 0) / 1000) + '초' : format(metric.value)
             : <span>{metric?.status === 'unsupported' ? '지원 안 함' : '데이터 없음'}</span>}</dd></div>;
         })}</dl>}
+        {report && <button className="button subtle" type="button" onClick={() => downloadPerformance(report)}>
+          Work용 성과 파일 내려받기
+        </button>}
       </div>
     </div>
   </dialog>;

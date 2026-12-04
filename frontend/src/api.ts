@@ -16,6 +16,10 @@ export type Page = { items: Media[]; nextCursor: string | null };
 export type Insights = Record<string, {
   value: number | null; status: 'available' | 'unavailable' | 'unsupported';
 }>;
+export type PerformanceReport = {
+  mediaId: string; fetchedAt: string | null; currentMetrics: Insights | null; currentError: string | null;
+  studioPublished: boolean; snapshots: { ageHours: number; collectedAt: string; metrics: Insights }[];
+};
 
 const messages: Record<string, string> = {
   meta_not_configured: '서버에 Meta 앱 정보와 HTTPS 콜백 주소를 설정해 주세요.',
@@ -30,6 +34,7 @@ const messages: Record<string, string> = {
   instagram_unreachable: 'Instagram 응답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.',
   instagram_request_failed: 'Instagram이 요청을 처리하지 못했습니다. 앱 설정을 확인한 후 다시 시도해 주세요.',
   media_not_owned: '선택한 Instagram 계정이 작성한 콘텐츠의 인사이트만 조회할 수 있습니다.',
+  media_type_unsupported: '이 콘텐츠 유형은 인사이트 조회를 지원하지 않습니다.',
   login_required: 'Studio 세션이 만료되었습니다. 다시 로그인해 주세요.',
 };
 

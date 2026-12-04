@@ -1,6 +1,8 @@
 package studio.instagram;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +38,10 @@ class InstagramData {
             if (!items.isArray()) {
                 throw new StudioError(HttpStatus.BAD_GATEWAY, "instagram_invalid_response");
             }
+            for (JsonNode item : items) {
+                String type = productType(item);
+                if (item instanceof ObjectNode object && !type.isEmpty()) object.put("media_product_type", type);
+            }
             JsonNode paging = response.path("paging");
             String next = paging.hasNonNull("next") ? paging.path("cursors").path("after").asText(null) : null;
             // The upstream paging URL can contain credentials. Only return the cursor.
@@ -46,11 +52,11 @@ class InstagramData {
     Map<String, Metric> insights(UUID owner, String account, String mediaId) {
         return accounts.withAccount(owner, account, token -> {
             JsonNode media = instagram.mediaDetail(mediaId, token);
-            // Meta returns owner only when the requesting account created this media.
-            if (media.path("owner").path("id").asText().isBlank()) {
+            JsonNode creator = media.path("owner");
+            if (!account.equals(creator.path("id").asText(creator.asText()))) {
                 throw new StudioError(HttpStatus.NOT_FOUND, "media_not_owned");
             }
-            String type = media.path("media_product_type").asText();
+            String type = productType(media);
             List<String> supported = new ArrayList<>(COMMON);
             switch (type) {
                 case "REELS" -> supported.addAll(REEL);
@@ -84,6 +90,20 @@ class InstagramData {
             result.put("retention_rate", new Metric(null, "unsupported"));
             return result;
         });
+    }
+
+    private static String productType(JsonNode media) {
+        String type = media.path("media_product_type").asText();
+        if (!type.isBlank()) return type;
+        try {
+            URI permalink = URI.create(media.path("permalink").asText());
+            String host = permalink.getHost();
+            if (!"instagram.com".equals(host) && !"www.instagram.com".equals(host)) return "";
+            String path = permalink.getPath();
+            if (path.startsWith("/reel/") || path.startsWith("/reels/")) return "REELS";
+            if (path.startsWith("/p/")) return "FEED";
+        } catch (IllegalArgumentException ignored) { }
+        return "";
     }
 
     Map<String, Long> audience(UUID owner, String account) {

@@ -16,13 +16,16 @@ class ContentStudioController {
     private final InstagramClient instagram;
     private final InstagramData data;
     private final WorkDrafts drafts;
+    private final WorkInsights insights;
 
-    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram, InstagramData data, WorkDrafts drafts) {
+    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram,
+                            InstagramData data, WorkDrafts drafts, WorkInsights insights) {
         this.studio = studio;
         this.worker = worker;
         this.instagram = instagram;
         this.data = data;
         this.drafts = drafts;
+        this.insights = insights;
     }
 
     @GetMapping("/settings")
@@ -68,6 +71,22 @@ class ContentStudioController {
     WorkDrafts.Ticket issueWorkCode(HttpServletRequest request, @PathVariable String account,
                                    @RequestParam(defaultValue = "false") boolean allowPublish) {
         return drafts.issue(StudioController.requireUser(request), account, allowPublish);
+    }
+
+    @PostMapping(value = "/work-read-code", headers = "X-Studio-Request=1")
+    WorkDrafts.Ticket issueWorkReadCode(HttpServletRequest request, @PathVariable String account) {
+        return insights.issue(StudioController.requireUser(request), account);
+    }
+
+    @DeleteMapping(value = "/work-read-code", headers = "X-Studio-Request=1")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void revokeWorkReadCode(HttpServletRequest request, @PathVariable String account) {
+        insights.revoke(StudioController.requireUser(request), account);
+    }
+
+    @GetMapping("/media/{media}/performance")
+    WorkInsights.Report performance(HttpServletRequest request, @PathVariable String account, @PathVariable String media) {
+        return insights.report(StudioController.requireUser(request), account, media);
     }
 
     @PostMapping(value = "/work-drafts", headers = "X-Studio-Request=1")

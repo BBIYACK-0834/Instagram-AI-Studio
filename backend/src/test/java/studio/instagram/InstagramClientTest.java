@@ -48,6 +48,11 @@ class InstagramClientTest {
                         """ : """
                         {"error":{"code":190}}
                         """;
+                case "/v25.0/100/media" -> request.contains("media_product_type") ? """
+                        {"error":{"code":100}}
+                        """ : """
+                        {"data":[{"id":"101","permalink":"https://www.instagram.com/reel/example/"}]}
+                        """;
                 default -> """
                         {"data":[]}
                         """;
@@ -91,8 +96,10 @@ class InstagramClientTest {
     void authenticatesGraphRequestsAndEncodesCursor() {
         assertThat(client.profile("long").path("followers_count").asInt(-1)).isZero();
         assertThat(upstreamRequest.get()).contains("Bearer long").doesNotContain("access_token");
-        client.media("100", "long", "next+page&limit=1");
-        assertThat(upstreamRequest.get()).contains("/v25.0/100/media?", "after=next%2Bpage%26limit%3D1");
+        assertThat(client.media("100", "long", "next+page&limit=1").path("data").get(0).path("id").asText())
+                .isEqualTo("101");
+        assertThat(upstreamRequest.get()).contains("/v25.0/100/media?", "after=next%2Bpage%26limit%3D1")
+                .doesNotContain("media_product_type");
     }
 
     @Test

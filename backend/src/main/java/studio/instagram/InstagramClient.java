@@ -10,6 +10,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -102,14 +103,29 @@ class InstagramClient {
     }
 
     JsonNode media(String instagramId, String token, String after) {
-        String fields = "id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count";
-        return graph(instagramId + "/media", after == null ? Map.of("fields", fields, "limit", "24")
-                : Map.of("fields", fields, "limit", "24", "after", after), token);
+        String fields = "id,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count";
+        Map<String,String> params = new LinkedHashMap<>();
+        params.put("fields", fields);
+        params.put("limit", "24");
+        if (after != null) params.put("after", after);
+        return mediaFields(instagramId + "/media", params, "caption,media_product_type", token);
     }
 
     JsonNode mediaDetail(String id, String token) {
         requireId(id);
-        return graph(id, Map.of("fields", "id,owner,media_type,media_product_type"), token);
+        return mediaFields(id, Map.of("fields", "id,owner,media_type,permalink"), "media_product_type", token);
+    }
+
+    private JsonNode mediaFields(String path, Map<String,String> fields, String optional, String token) {
+        Map<String,String> expanded = new LinkedHashMap<>(fields);
+        expanded.put("fields", fields.get("fields") + "," + optional);
+        try {
+            return graph(path, expanded, token);
+        } catch (StudioError ex) {
+            if (!"instagram_invalid_parameter".equals(ex.code)) throw ex;
+            // Instagram Login can reject fields that are only available through Facebook Login.
+            return graph(path, fields, token);
+        }
     }
 
     JsonNode insight(String mediaId, String metric, String token) {

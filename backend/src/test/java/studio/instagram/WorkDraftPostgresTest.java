@@ -41,16 +41,8 @@ class WorkDraftPostgresTest {
     void mcpSavesAnUnscheduledImageThatOnlyItsOwnerCanPreviewAndSchedule() throws Exception {
         String account = Long.toString(System.currentTimeMillis());
         String root = "/api/accounts/" + account + "/studio";
-        when(instagram.authorize(anyString(), eq(true))).thenAnswer(call ->
-                URI.create("https://www.instagram.com/oauth/authorize?state=" + call.getArgument(0)));
+        signIn(account);
         when(instagram.media(eq(account), eq("test-token"), isNull())).thenReturn(json.createObjectNode().set("data", json.createArrayNode()));
-        when(instagram.exchange("work-draft-test")).thenReturn(new InstagramClient.Token("test-token", 3600));
-        when(instagram.profile("test-token")).thenReturn(json.createObjectNode()
-                .put("user_id", account).put("username", "yagi_bbi"));
-        String state = URI.create(json.readTree(request("POST", "/api/oauth/instagram/start", null, 200).body())
-                .path("url").asText()).getQuery().replaceFirst("state=", "");
-        var callback = request("GET", "/api/oauth/instagram/callback?code=work-draft-test&state=" + state, null, 303);
-        assertThat(callback.headers().firstValue("Location").orElse("")).contains("connected");
 
         request("POST", "/internal/work-drafts/check", "{}", 404);
         String code = json.readTree(request("POST", root + "/work-code", null, 200).body()).path("code").asText();
@@ -94,6 +86,88 @@ class WorkDraftPostgresTest {
         verify(instagram, never()).publish(any(), any(), any());
     }
 
+    @Test
+    void mcpReadsScopedMediaAndRealStoredSnapshots() throws Exception {
+        String account = Long.toString(System.currentTimeMillis());
+        String root = "/api/accounts/" + account + "/studio";
+        String internal = "/internal/work-drafts/media-list";
+        signIn(account);
+        when(instagram.media(account, "test-token", null)).thenReturn(json.readTree("""
+                {"data":[{"id":"9001","media_type":"VIDEO","caption":"삐야기",
+                          "thumbnail_url":"https://cdn.example.com/reel.jpg","permalink":"https://www.instagram.com/reel/example/"},
+                         {"id":"9002","media_product_type":"FEED","media_type":"IMAGE"}],
+                 "paging":{"next":"https://graph.instagram.com/media?access_token=private","cursors":{"after":"next-page"}}}
+                """));
+        when(instagram.media(account, "test-token", "next-page")).thenReturn(json.readTree("""
+                {"data":[{"id":"9004","media_product_type":"REELS","media_type":"VIDEO"}]}
+                """));
+        for (String id : new String[]{"9001", "9002", "9003"}) {
+            var media = json.createObjectNode();
+            if ("9002".equals(id)) {
+                media.put("owner", account).put("permalink", "https://www.instagram.com/p/example/");
+            } else {
+                media.put("permalink", "https://www.instagram.com/reel/example/")
+                        .putObject("owner").put("id", "9003".equals(id) ? "42" : account);
+            }
+            when(instagram.mediaDetail(id, "test-token")).thenReturn(media);
+        }
+        when(instagram.insight(anyString(), anyString(), eq("test-token"))).thenReturn(json.readTree("""
+                {"data":[{"name":"views","values":[{"value":50}]},{"name":"shares","values":[{"value":0}]}]}
+                """));
+        request("GET", root + "/settings", null, 200);
+        UUID run = UUID.randomUUID();
+        db.update("""
+                INSERT INTO studio_runs(id,account_id,owner_id,format,mode,state,brand,evidence,history,media_id,published_at)
+                SELECT ?,account_id,owner_id,'REEL','SEMI','COMPLETE','{}','[]','[]','9001',now()-interval '2 days'
+                FROM studio_automation WHERE account_id=?
+                """, run, account);
+        db.update("""
+                INSERT INTO studio_snapshots(run_id,age_hours,metrics,evaluation)
+                VALUES (?,24,'{"views":{"value":17,"status":"available"}}','{}')
+                """, run);
+        String readPath = root + "/work-read-code";
+        String previous = json.readTree(request("POST", readPath, null, 200).body()).path("code").asText();
+        String code = json.readTree(request("POST", readPath, null, 200).body()).path("code").asText();
+        request("POST", internal, json.createObjectNode().put("code", code).toString(), 404);
+        assertThat(mcp("--insights", code + "\n" + previous + "\n")).contains("MCP insights and snapshots passed");
+
+        String reportPath = root + "/media/9001/performance";
+        var payload = json.readTree(request("GET", reportPath, null, 200).body());
+        assertThat(payload.path("snapshots").get(0).path("metrics").path("views").path("value").asInt()).isEqualTo(17);
+        request("GET", root + "/media/9003/performance", null, 404);
+        assertThat(HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(origin() + reportPath)).GET().build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        assertThat(internalList(code).statusCode()).isEqualTo(200);
+        assertThat(internalList(code).body()).doesNotContain("access_token", "test-token", code);
+        db.update("UPDATE studio_work_read_codes SET expires_at=now() WHERE account_id=?", account);
+        assertThat(internalList(code).statusCode()).isEqualTo(403);
+        String revoked = json.readTree(request("POST", readPath, null, 200).body()).path("code").asText();
+        request("DELETE", readPath, null, 204);
+        assertThat(internalList(revoked).statusCode()).isEqualTo(403);
+        verify(instagram, never()).insight(eq("9003"), anyString(), anyString());
+        verify(instagram, never()).publish(any(), any(), any());
+    }
+
+    private HttpResponse<String> internalList(String code) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create(origin() + "/internal/work-drafts/media-list"))
+                .timeout(Duration.ofSeconds(15)).header("X-Studio-Worker", "work-draft-test-key")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.createObjectNode().put("code", code).toString())).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void signIn(String account) throws Exception {
+        when(instagram.authorize(anyString(), eq(true))).thenAnswer(call ->
+                URI.create("https://www.instagram.com/oauth/authorize?state=" + call.getArgument(0)));
+        when(instagram.exchange("work-draft-test")).thenReturn(new InstagramClient.Token("test-token", 3600));
+        when(instagram.profile("test-token")).thenReturn(json.createObjectNode()
+                .put("user_id", account).put("username", "yagi_bbi"));
+        String state = URI.create(json.readTree(request("POST", "/api/oauth/instagram/start", null, 200).body())
+                .path("url").asText()).getQuery().replaceFirst("state=", "");
+        var callback = request("GET", "/api/oauth/instagram/callback?code=work-draft-test&state=" + state, null, 303);
+        assertThat(callback.headers().firstValue("Location").orElse("")).contains("connected");
+    }
+
     private void browserPreview(String draftPath, String id, String caption) throws Exception {
         String script = System.getenv("STUDIO_WORK_BROWSER_TEST");
         if (script == null) return;
@@ -113,18 +187,23 @@ class WorkDraftPostgresTest {
     }
 
     private String sendThroughMcp(String code, String caption, boolean approve) throws Exception {
-        var builder = new ProcessBuilder("python3", "work_mcp_smoke.py", approve ? "--approve" : "--upload-only")
+        return mcp(approve ? "--approve" : "--upload-only", code + "\n" + caption)
+                .lines().filter(line -> line.matches("[0-9a-f-]{36}")).findFirst().orElseThrow();
+    }
+
+    private String mcp(String mode, String input) throws Exception {
+        var builder = new ProcessBuilder("python3", "work_mcp_smoke.py", mode)
                 .directory(Path.of("..", "ai").toFile()).redirectErrorStream(true);
         builder.environment().put("STUDIO_BACKEND_URL", origin());
         builder.environment().put("STUDIO_WORKER_KEY", "work-draft-test-key");
         Process process = builder.start();
         try (var data = process.getOutputStream()) {
-            data.write((code + "\n" + caption).getBytes(StandardCharsets.UTF_8));
+            data.write(input.getBytes(StandardCharsets.UTF_8));
         }
         assertThat(process.waitFor(35, TimeUnit.SECONDS)).isTrue();
         String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertThat(process.exitValue()).as(result).isZero();
-        return result.lines().filter(line -> line.matches("[0-9a-f-]{36}")).findFirst().orElseThrow();
+        return result;
     }
 
     private String origin() { return "http://127.0.0.1:" + port; }
