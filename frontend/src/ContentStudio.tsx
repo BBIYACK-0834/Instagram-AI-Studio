@@ -3,6 +3,9 @@ import { CalendarClock, ChartNoAxesCombined, CircleAlert, FolderOpen, ImagePlus,
 import { api, errorMessage } from './api';
 import type { Account } from './api';
 
+const workImageAccept = '.jpg,.jpeg,.jpe,.jfif,.png,.apng,.webp,.avif,.heic,.heif,.gif,.bmp,.tif,.tiff,' +
+  'image/jpeg,image/png,image/apng,image/webp,image/avif,image/heic,image/heif,image/gif,image/bmp,image/tiff';
+
 const sections = [
   ['work', '초안함', Sparkles], ['trends', '트렌드·경쟁 자료', TrendingUp],
   ['library', '보관함', FolderOpen], ['calendar', '게시 일정', CalendarClock],
@@ -45,7 +48,12 @@ const metricNames: Record<string, string> = {
 };
 const faults: Record<string, string> = {
   work_import_required:'ChatGPT Work에서 콘텐츠를 만든 뒤 초안함으로 보내 주세요.',
-  invalid_work_image:'PNG, JPEG, WebP 이미지 한 장을 확인해 주세요.',
+  invalid_work_image:'이미지를 읽을 수 없습니다. JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF 파일인지 확인해 주세요.',
+  work_image_too_large:'파일 크기가 4MiB를 초과했습니다. 4MiB 이하의 이미지를 선택해 주세요.',
+  work_image_too_small:'가로·세로 320px 이상인 이미지를 선택해 주세요.',
+  work_image_too_many_pixels:'2,000만 픽셀 이하의 이미지를 선택해 주세요.',
+  work_image_multiple_frames:'프레임이나 페이지가 하나인 정지 이미지를 선택해 주세요.',
+  work_image_jpeg_too_large:'변환된 이미지가 4MiB를 초과했습니다. 해상도가 더 작은 파일로 시도해 주세요.',
   invalid_work_caption:'2,200자 이내의 캡션을 입력해 주세요.',
   publish_time_required:'발행할 날짜와 시간을 선택해 주세요.',
   invalid_publish_time:'지금부터 90일 이내의 미래 시간을 선택해 주세요.',
@@ -192,7 +200,7 @@ export function ContentStudio({ account }: { account: Account }) {
             event.preventDefault();
             if (!selectedImage) return;
             void perform(async () => {
-              if (selectedImage.size > 4 * 1024 * 1024) throw new Error('invalid_work_image');
+              if (selectedImage.size > 4 * 1024 * 1024) throw new Error('work_image_too_large');
               const image = await new Promise<string>((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
@@ -205,8 +213,9 @@ export function ContentStudio({ account }: { account: Account }) {
               setSelectedImage(undefined); setDraftCaption(''); select(saved.draftId); await refresh();
             }, '이미지와 캡션을 초안에 저장했습니다.');
           }}>
-            <label>Work 이미지 · 4MiB 이하<input type="file" required accept="image/png,image/jpeg,image/webp"
-              onChange={event => setSelectedImage(event.target.files?.[0])}/></label>
+            <label>Work 이미지 · 4MiB 이하<input type="file" required accept={workImageAccept}
+              onChange={event => setSelectedImage(event.target.files?.[0])}/>
+              <small>JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF · 정지 이미지 한 장</small></label>
             <label className="span-all">캡션<textarea required maxLength={2200} value={draftCaption} onChange={event => setDraftCaption(event.target.value)} /></label>
             <button className="button subtle" disabled={working || !selectedImage}>초안 저장</button>
           </form>

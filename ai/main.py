@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from work_mcp import TransferError, as_jpeg, manager
+from work_mcp import MAX_DIRECT_UPLOAD, DraftImageError, as_jpeg, manager
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -315,12 +315,20 @@ def asset(run_id: UUID, filename: str):
 @app.post("/normalize-work-image", dependencies=[Depends(internal)])
 def normalize_work_image(body: dict) -> dict:
     image = body.get("image")
-    if not isinstance(image, str) or len(image) > 5_592_408:
+    if not isinstance(image, str) or not image:
         raise HTTPException(422, "invalid_work_image")
+    if len(image) > ((MAX_DIRECT_UPLOAD + 2) // 3) * 4:
+        raise HTTPException(422, "work_image_too_large")
     try:
-        data = as_jpeg(base64.b64decode(image, validate=True))
-    except (ValueError, TransferError):
+        raw = base64.b64decode(image, validate=True)
+    except ValueError:
         raise HTTPException(422, "invalid_work_image") from None
+    if len(raw) > MAX_DIRECT_UPLOAD:
+        raise HTTPException(422, "work_image_too_large")
+    try:
+        data = as_jpeg(raw)
+    except DraftImageError as error:
+        raise HTTPException(422, error.code) from None
     return {"jpeg": base64.b64encode(data).decode()}
 
 

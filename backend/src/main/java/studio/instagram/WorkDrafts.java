@@ -68,7 +68,8 @@ class WorkDrafts {
     UUID saveSelected(UUID owner, String account, JsonNode body, ContentWorkerClient worker) {
         studio.settings(owner, account);
         String selected = body.path("image").asText();
-        if (selected.isEmpty() || selected.length() > 5_592_408) throw ContentStudio.bad("invalid_work_image");
+        if (selected.isEmpty()) throw ContentStudio.bad("invalid_work_image");
+        if (selected.length() > 5_592_408) throw ContentStudio.bad("work_image_too_large");
         String normalized = worker.normalizeDraftImage(selected);
         var fields = studio.json.createObjectNode().put("caption", body.path("caption").asText(""))
                 .put("title", body.path("title").asText("")).put("jpeg", normalized);

@@ -15,16 +15,26 @@ from mcp.server.lowlevel import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
+MAX_DIRECT_UPLOAD = 4 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
+WORK_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "HEIF", "GIF", "BMP", "TIFF")
 APP_URI = "ui://studio/work-publish.html"
 APP_MIME = "text/html;profile=mcp-app"
+register_heif_opener(thumbnails=False, depth_images=False)
 server = Server("삐야기 Studio 초안함")
 
 
 class TransferError(Exception):
     pass
+
+
+class DraftImageError(TransferError):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 def studio(path: str, body: dict) -> dict:
@@ -105,9 +115,11 @@ def download(value: str) -> bytes:
 
 def as_jpeg(raw: bytes) -> bytes:
     try:
-        with Image.open(io.BytesIO(raw), formats=("PNG", "JPEG", "WEBP")) as source:
-            if source.width * source.height > 20_000_000 or getattr(source, "n_frames", 1) != 1:
-                raise TransferError("정지 이미지 한 장을 선택해 주세요.")
+        with Image.open(io.BytesIO(raw), formats=WORK_IMAGE_FORMATS) as source:
+            if source.width * source.height > 20_000_000:
+                raise DraftImageError("work_image_too_many_pixels", "2,000만 픽셀 이하의 이미지를 선택해 주세요.")
+            if getattr(source, "is_animated", False):
+                raise DraftImageError("work_image_multiple_frames", "프레임이나 페이지가 하나인 정지 이미지를 선택해 주세요.")
             image = ImageOps.exif_transpose(source).convert("RGBA")
         image.thumbnail((1440, 1800), Image.Resampling.LANCZOS)
         if image.width / image.height < 4 / 5 or image.width / image.height > 1.91:
@@ -116,17 +128,20 @@ def as_jpeg(raw: bytes) -> bytes:
         else:
             width, height = image.size
         if width < 320 or height < 320:
-            raise TransferError("가로·세로 320px 이상인 이미지를 선택해 주세요.")
+            raise DraftImageError("work_image_too_small", "가로·세로 320px 이상인 이미지를 선택해 주세요.")
         canvas = Image.new("RGB", (width, height), "white")
         canvas.paste(image, ((width - image.width) // 2, (height - image.height) // 2), image.getchannel("A"))
         buf = io.BytesIO()
         canvas.save(buf, "JPEG", quality=92, optimize=True)
         output = buf.getvalue()
         if len(output) > MAX_JPEG:
-            raise TransferError("변환된 이미지가 4MiB를 초과했습니다.")
+            raise DraftImageError("work_image_jpeg_too_large", "변환된 이미지가 4MiB를 초과했습니다.")
         return output
-    except (OSError, ValueError, Image.DecompressionBombError):
-        raise TransferError("PNG, JPEG, WebP 이미지 한 장을 선택해 주세요.") from None
+    except Image.DecompressionBombError:
+        raise DraftImageError("work_image_too_many_pixels", "2,000만 픽셀 이하의 이미지를 선택해 주세요.") from None
+    except (OSError, ValueError, EOFError, SyntaxError):
+        raise DraftImageError("invalid_work_image",
+                              "이미지를 읽을 수 없습니다. JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF 파일을 확인해 주세요.") from None
 
 
 @server.list_tools()
