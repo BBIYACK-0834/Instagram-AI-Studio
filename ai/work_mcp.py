@@ -18,7 +18,7 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
-MAX_DIRECT_UPLOAD = 4 * 1024 * 1024
+MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
 WORK_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "HEIF", "GIF", "BMP", "TIFF")
 APP_URI = "ui://studio/work-publish.html"

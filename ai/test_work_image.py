@@ -44,6 +44,20 @@ class WorkImageTest(unittest.TestCase):
                     self.assertEqual(image.format, "JPEG")
                     self.assertEqual(image.size, (640, 800))
 
+    def test_normalizes_direct_upload_at_new_size_limit(self):
+        with Image.new("RGB", (2600, 2600), "blue") as image:
+            raw = encoded_image(image, "BMP")
+        self.assertGreater(len(raw), 4 * 1024 * 1024)
+        self.assertLessEqual(len(raw), MAX_DIRECT_UPLOAD)
+        # BMP readers ignore trailing bytes, allowing a test of the exact byte limit.
+        response = self.normalize(raw.ljust(MAX_DIRECT_UPLOAD, b"\0"))
+        self.assertEqual(response.status_code, 200, response.text[:500])
+        jpeg = base64.b64decode(response.json()["jpeg"], validate=True)
+        self.assertLessEqual(len(jpeg), 4 * 1024 * 1024)
+        with Image.open(io.BytesIO(jpeg)) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.size, (1440, 1440))
+
     def test_reports_invalid_content_dimensions_size_and_multiple_frames(self):
         with Image.new("RGB", (640, 800), "blue") as second, Image.new("RGB", (96, 96)) as tiny:
             defects = [

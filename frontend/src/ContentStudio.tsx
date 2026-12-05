@@ -3,6 +3,8 @@ import { CalendarClock, ChartNoAxesCombined, CircleAlert, FolderOpen, ImagePlus,
 import { api, errorMessage } from './api';
 import type { Account } from './api';
 
+const workImageUploadLimitMiB = 20;
+const workImageUploadLimit = workImageUploadLimitMiB * 1024 * 1024;
 const workImageAccept = '.jpg,.jpeg,.jpe,.jfif,.png,.apng,.webp,.avif,.heic,.heif,.gif,.bmp,.tif,.tiff,' +
   'image/jpeg,image/png,image/apng,image/webp,image/avif,image/heic,image/heif,image/gif,image/bmp,image/tiff';
 
@@ -49,7 +51,7 @@ const metricNames: Record<string, string> = {
 const faults: Record<string, string> = {
   work_import_required:'ChatGPT Work에서 콘텐츠를 만든 뒤 초안함으로 보내 주세요.',
   invalid_work_image:'이미지를 읽을 수 없습니다. JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF 파일인지 확인해 주세요.',
-  work_image_too_large:'파일 크기가 4MiB를 초과했습니다. 4MiB 이하의 이미지를 선택해 주세요.',
+  work_image_too_large:`파일 크기가 ${workImageUploadLimitMiB}MiB를 초과했습니다. ${workImageUploadLimitMiB}MiB 이하의 이미지를 선택해 주세요.`,
   work_image_too_small:'가로·세로 320px 이상인 이미지를 선택해 주세요.',
   work_image_too_many_pixels:'2,000만 픽셀 이하의 이미지를 선택해 주세요.',
   work_image_multiple_frames:'프레임이나 페이지가 하나인 정지 이미지를 선택해 주세요.',
@@ -200,7 +202,7 @@ export function ContentStudio({ account }: { account: Account }) {
             event.preventDefault();
             if (!selectedImage) return;
             void perform(async () => {
-              if (selectedImage.size > 4 * 1024 * 1024) throw new Error('work_image_too_large');
+              if (selectedImage.size > workImageUploadLimit) throw new Error('work_image_too_large');
               const image = await new Promise<string>((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
@@ -213,7 +215,7 @@ export function ContentStudio({ account }: { account: Account }) {
               setSelectedImage(undefined); setDraftCaption(''); select(saved.draftId); await refresh();
             }, '이미지와 캡션을 초안에 저장했습니다.');
           }}>
-            <label>Work 이미지 · 4MiB 이하<input type="file" required accept={workImageAccept}
+            <label>Work 이미지 · {workImageUploadLimitMiB}MiB 이하<input type="file" required accept={workImageAccept}
               onChange={event => setSelectedImage(event.target.files?.[0])}/>
               <small>JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF · 정지 이미지 한 장</small></label>
             <label className="span-all">캡션<textarea required maxLength={2200} value={draftCaption} onChange={event => setDraftCaption(event.target.value)} /></label>

@@ -6,14 +6,18 @@ import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,6 +38,7 @@ class WorkDraftPostgresTest {
     @Autowired JdbcTemplate db;
     @Autowired AutomationEngine engine;
     @MockitoBean InstagramClient instagram;
+    @MockitoBean ContentWorkerClient worker;
     private final HttpClient client = HttpClient.newBuilder()
             .cookieHandler(new CookieManager()).connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -84,6 +89,30 @@ class WorkDraftPostgresTest {
         engine.tick();
         verify(instagram, never()).createContainer(any(), anyMap(), any());
         verify(instagram, never()).publish(any(), any(), any());
+    }
+
+    @Test
+    void savesAndPreviewsADirectUploadWhoseEncodedImageExceedsJacksonDefault() throws Exception {
+        String account = Long.toString(System.currentTimeMillis());
+        String root = "/api/accounts/" + account + "/studio";
+        signIn(account);
+
+        var bitmap = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(new BufferedImage(2600, 2600, BufferedImage.TYPE_INT_RGB), "BMP", bitmap)).isTrue();
+        var jpeg = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(new BufferedImage(320, 320, BufferedImage.TYPE_INT_RGB), "JPEG", jpeg)).isTrue();
+        var encoder = Base64.getEncoder();
+        String encodedBitmap = encoder.encodeToString(bitmap.toByteArray());
+        assertThat(encodedBitmap.length()).isGreaterThan(20_000_000).isLessThan(WorkDrafts.MAX_DIRECT_UPLOAD_BASE64_LENGTH);
+        when(worker.normalizeDraftImage(encodedBitmap)).thenReturn(encoder.encodeToString(jpeg.toByteArray()));
+
+        var body = json.createObjectNode().put("image", encodedBitmap).put("caption", "대용량 이미지 초안");
+        var draft = request("POST", root + "/work-drafts", body.toString(), 201);
+        String draftPath = root + "/runs/" + json.readTree(draft.body()).path("draftId").asText();
+        assertThat(json.readTree(request("GET", draftPath, null, 200).body()).path("state").asText()).isEqualTo("WORK_DRAFT");
+        var preview = request("GET", draftPath + "/assets/page-1.jpg", null, 200);
+        assertThat(preview.headers().firstValue("Content-Type")).contains("image/jpeg");
+        assertThat(preview.body()).containsExactly(jpeg.toByteArray());
     }
 
     @Test

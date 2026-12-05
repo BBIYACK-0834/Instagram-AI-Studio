@@ -16,6 +16,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 class WorkDrafts {
+    private static final int MAX_DIRECT_UPLOAD_BYTES = 20 * 1024 * 1024;
+    static final int MAX_DIRECT_UPLOAD_BASE64_LENGTH = ((MAX_DIRECT_UPLOAD_BYTES + 2) / 3) * 4;
     private final ContentStudio studio;
     private final String workerKey;
     private final boolean publishingEnabled;
@@ -69,7 +71,7 @@ class WorkDrafts {
         studio.settings(owner, account);
         String selected = body.path("image").asText();
         if (selected.isEmpty()) throw ContentStudio.bad("invalid_work_image");
-        if (selected.length() > 5_592_408) throw ContentStudio.bad("work_image_too_large");
+        if (selected.length() > MAX_DIRECT_UPLOAD_BASE64_LENGTH) throw ContentStudio.bad("work_image_too_large");
         String normalized = worker.normalizeDraftImage(selected);
         var fields = studio.json.createObjectNode().put("caption", body.path("caption").asText(""))
                 .put("title", body.path("title").asText("")).put("jpeg", normalized);
