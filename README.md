@@ -4,12 +4,13 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 SNS �
 
 ## 사이트 실행 가이드
 
-아래 순서대로 진행하면 로컬에서 Studio 화면을 열고, HTTPS 주소를 통해 실제 `@yagi_bbi` 계정을 연결할 수 있습니다.
+Studio는 내 PC 또는 GitHub Codespaces에서 실행할 수 있습니다. 각 환경의 HTTPS 주소를 사용해 `@yagi_bbi` 계정을 연결합니다.
 
 | 목표 | 진행 범위 |
 | --- | --- |
 | Studio 화면만 열기 | 1~3단계 |
 | 실제 Instagram 계정 연결 | 1~7단계 |
+| Codespaces에서 실행·Instagram 테스트 | [GitHub Codespaces에서 실행하기](#github-codespaces에서-실행하기) |
 | Work 이미지·캡션 전송과 예약 | 아래 **ChatGPT Work에서 이미지 초안 보내기** |
 | 네이버 블로그 예약 등록 | 아래 **네이버 블로그 Playwright 실행기** |
 | 종료 후 다시 실행 또는 업데이트 | 8단계 |
@@ -162,8 +163,8 @@ docker compose down
 다시 시작할 때는 `docker compose up -d`를 실행합니다. 새 터널 주소를 쓰면 4~6단계에 따라 콜백을 갱신합니다. 최신 브랜치 코드를 적용하려면 아래 명령을 사용합니다.
 
 ```text
-git switch integration/work-approval
-git pull --ff-only origin integration/work-approval
+git switch integration/sns-naver
+git pull --ff-only origin integration/sns-naver
 docker compose up --build -d
 ```
 
@@ -210,6 +211,72 @@ docker compose config -q
 백엔드 테스트는 로컬 HTTP 대역과 Spring MockMvc를 이용해 Meta 응답 처리, state 재사용 방지, 세션 접근 제어, 토큰 암호화, 결측 지표를 검증합니다. 테스트용 PostgreSQL과 토큰 암호화 키를 설정하고 `STUDIO_DB_TEST=true mvn test`를 실행하면 Flyway 스키마, 계정 간 격리, 연결 해제, 만료·재연결 및 토큰 갱신도 테스트합니다. 실제 Meta 앱 설정을 마친 후 위 계정 연결 절차로 별도의 실계정 검증을 진행하세요.
 
 Docker 없이 개발하는 경우 PostgreSQL을 별도로 띄운 후 환경에 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `TOKEN_ENCRYPTION_KEY`를 설정하고 `backend/`에서 `mvn spring-boot:run`을 실행합니다. `frontend/`에서 `npm run dev`를 실행하면 Vite가 API를 8080 포트의 백엔드로 전달합니다. OAuth를 개발 서버로 시험하는 경우 HTTPS 터널을 Vite 포트에 연결해 콜백과 화면을 같은 호스트로 제공하세요.
+
+## GitHub Codespaces에서 실행하기
+
+아래 명령은 **Codespaces 터미널**에서 실행합니다. 내 PC에서는 브라우저로 접속하면 됩니다.
+
+### 1. Codespace 열기
+
+1. [GitHub 저장소](https://github.com/BBIYACK-0834/Instagram-AI-Studio)에서 `integration/sns-naver` 브랜치를 선택합니다.
+2. **Code → Codespaces → Create codespace on integration/sns-naver**를 선택합니다. 이미 Codespace가 있다면 터미널에서 `git fetch origin`, `git switch integration/sns-naver`, `git pull --ff-only origin integration/sns-naver` 순서로 최신 코드를 받습니다.
+3. VS Code의 **Terminal → New Terminal**을 열고 `ls compose.yaml .env.example`, `docker info`, `docker compose version`을 실행합니다. `compose.yaml`이 있는 저장소 루트에서 두 Docker 명령이 성공하면 다음 단계로 진행합니다. [GitHub Codespaces 개발 컨테이너 안내](https://docs.github.com/en/codespaces/setting-up-your-project-for-codespaces/adding-a-dev-container-configuration/introduction-to-dev-containers)
+
+### 2. 환경변수 준비 및 실행
+
+처음 한 번만 아래 명령으로 `.env`를 만듭니다. DB 비밀번호, 암호화 키, 초안 첨부에 쓰는 워커 키는 파일에 직접 기록됩니다. 기존 `.env`는 다시 사용합니다.
+
+```bash
+if [ ! -f .env ]; then
+  umask 077
+  db_password="$(openssl rand -hex 24)" &&
+  token_key="$(openssl rand -base64 32)" &&
+  worker_key="$(openssl rand -hex 24)" &&
+  sed -e "s|^DATABASE_PASSWORD=$|DATABASE_PASSWORD=$db_password|" \
+      -e "s|^TOKEN_ENCRYPTION_KEY=$|TOKEN_ENCRYPTION_KEY=$token_key|" \
+      -e "s|^STUDIO_WORKER_KEY=$|STUDIO_WORKER_KEY=$worker_key|" \
+      -e 's|^COOKIE_SECURE=false$|COOKIE_SECURE=true|' \
+      .env.example > .env
+  unset db_password token_key worker_key
+fi
+
+docker compose config -q && docker compose up --build -d && docker compose ps
+```
+
+DB가 `healthy`로 표시되고 백엔드가 준비되면 `curl -fsS http://127.0.0.1:8080/api/health`가 `{"status":"up"}`을 반환합니다. 화면과 초안을 확인하는 동안에는 `STUDIO_PUBLISH_ENABLED=false`를 사용합니다.
+
+### 3. 8080 포트 열기
+
+1. VS Code 하단 **Ports** 탭에서 **Add Port**를 눌러 `8080`을 추가합니다. 이미 목록에 있으면 해당 행을 사용합니다. `STUDIO_PORT`를 변경했다면 그 값을 쓰세요.
+2. **Forwarded Address**의 HTTPS 주소를 **Open in Browser**로 엽니다. 예를 들어 `https://내-코드스페이스-8080.app.github.dev` 형태입니다. 브라우저 주소 뒤에 `/api/health`를 붙여 헬스 응답도 확인합니다.
+3. 본인 브라우저에서 시험할 때 포트 공개 범위는 기본값 **Private**로 둡니다. GitHub 로그인을 요구하면 같은 브라우저에서 인증합니다. 외부 ChatGPT MCP 서버가 직접 접속해야 하는 경우에는 접근 가능한 HTTPS 주소가 필요합니다. [GitHub 포트 전달 및 공개 범위](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
+
+Compose의 웹 프록시는 내부에서 HTTP로 응답하고 Codespaces가 브라우저에 HTTPS 주소를 제공합니다. **Ports**의 대상 서비스 프로토콜은 기본 **HTTP**를 사용합니다.
+
+### 4. @yagi_bbi 로그인 및 조회 테스트
+
+1. HTTPS 주소에서 **Instagram 연결 설정**을 엽니다. **OAuth 콜백 주소**에 다른 환경 주소가 보이면 Codespaces 주소에 `/api/oauth/instagram/callback`을 직접 붙입니다. 이 주소를 Meta 앱의 **OAuth Redirect URIs**에 등록합니다. Meta 앱 생성과 테스트 계정 등록은 위의 [Meta 개발자 앱 등록](#5-meta-개발자-앱-등록)을 따릅니다.
+2. Codespaces의 프로젝트 루트에서 `.env`를 열고 아래 값으로 교체합니다. 예시 도메인 대신 **Ports** 탭에서 확인한 실제 웹 주소를 넣습니다.
+
+```dotenv
+COOKIE_SECURE=true
+INSTAGRAM_APP_ID=YOUR_INSTAGRAM_APP_ID
+INSTAGRAM_APP_SECRET=YOUR_INSTAGRAM_APP_SECRET
+INSTAGRAM_REDIRECT_URI=https://YOUR_CODESPACE-8080.app.github.dev/api/oauth/instagram/callback
+```
+
+3. `docker compose up -d --force-recreate backend frontend`를 실행합니다. 같은 HTTPS 주소를 새로고침하고 **Instagram으로 로그인**을 눌러 `@yagi_bbi` 연결, 게시물·릴스 목록, 인사이트 조회를 확인합니다.
+4. 새 Codespace를 만들거나 전달 포트가 바뀌면 콜백 주소도 바뀔 수 있습니다. Meta 설정과 `.env`를 같은 새 주소로 갱신하고 백엔드를 다시 시작하세요.
+
+### 5. 예약 발행 테스트와 종료
+
+- **초안 확인**은 발행을 끈 채 **인스타그램 → AI 스튜디오 → 초안함**에서 Work의 이미지 한 장과 캡션을 첨부해 검증할 수 있습니다.
+- **실제 게시 테스트**에는 [자동 발행 설정 후 예약하기](#자동-발행-설정-후-예약하기)의 Meta 발행 권한과 GCS 설정이 필요합니다. `STUDIO_GCS_KEY_FILE`은 Codespaces 안에 둔 JSON 키 파일의 절대 경로로 지정하고, 저장소에는 추가하지 않습니다. 설정한 뒤 `docker compose -f compose.yaml -f compose.gcs.yaml up --build -d`로 시작하고 `@yagi_bbi`를 재연결합니다. 운영자가 승인한 테스트 게시물 한 건을 가까운 미래에 예약한 뒤 실행 기록과 Instagram에서 결과를 확인합니다.
+- **다시 열기**는 기존 Codespace에서 `docker compose up -d`로 실행합니다. GCS를 사용 중이면 시작할 때도 같은 Compose 조합을 사용합니다. **종료**할 때는 `docker compose stop`을 실행하고 GitHub Codespaces 메뉴에서 해당 Codespace를 중지합니다.
+
+Codespace가 멈춘 동안에는 Studio가 예약 작업을 실행할 수 없습니다. GitHub 기본 유휴 제한은 30분이고, 한 번의 실행은 최대 12시간입니다. 매일 무인 발행을 운영할 때는 아래 [GCP 단일 서버 실행](#gcp-단일-서버-실행)처럼 항상 실행되는 환경을 사용합니다. [GitHub Codespaces 실행 및 종료 안내](https://docs.github.com/en/codespaces/about-codespaces/understanding-the-codespace-lifecycle)
+
+**화면이 열리지 않으면** Codespaces 터미널에서 `docker compose ps`와 `curl -fsS http://127.0.0.1:8080/api/health`를 확인합니다. 내부 응답이 정상이면 **Ports** 탭의 대상 포트와 전달 주소를 확인하세요. 내부 응답도 실패하면 `docker compose logs --tail=100 db backend frontend`로 컨테이너 상태를 확인합니다. [GitHub 포트 전달 문제 해결](https://docs.github.com/en/codespaces/troubleshooting/troubleshooting-port-forwarding-for-github-codespaces)
 
 ## Phase 1 기능
 
