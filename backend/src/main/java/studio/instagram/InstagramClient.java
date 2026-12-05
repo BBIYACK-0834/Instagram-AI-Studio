@@ -13,6 +13,8 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -20,6 +22,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 class InstagramClient {
+    private static final Logger LOG = LoggerFactory.getLogger(InstagramClient.class);
     private static final String AUTH_URL = "https://www.instagram.com/oauth/authorize";
     private static final String SCOPES = "instagram_business_basic,instagram_business_manage_insights";
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -182,15 +185,27 @@ class InstagramClient {
         return get(graph.resolve("/" + version + "/" + path), params, token);
     }
 
+    JsonNode unifiedGraph(String path, Map<String, String> params, String token) {
+        return get(graph.resolve("/" + version + "/" + path), params, token, path);
+    }
+
     private JsonNode get(URI uri, Map<String, String> params, String token) {
+        return get(uri, params, token, null);
+    }
+
+    private JsonNode get(URI uri, Map<String, String> params, String token, String operation) {
         HttpRequest.Builder request = HttpRequest.newBuilder(withQuery(uri, params)).GET();
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
-        return send(request);
+        return send(request, operation);
     }
 
     private JsonNode send(HttpRequest.Builder request) {
+        return send(request, null);
+    }
+
+    private JsonNode send(HttpRequest.Builder request, String operation) {
         try {
             HttpResponse<String> response = http.send(request.timeout(Duration.ofSeconds(12)).build(),
                     HttpResponse.BodyHandlers.ofString());
@@ -201,6 +216,10 @@ class InstagramClient {
             if (response.statusCode() >= 400 || body.has("error") || body.has("error_type")) {
                 JsonNode error = body.path("error");
                 int code = error.path("code").asInt(body.path("code").asInt());
+                if (operation != null) {
+                    LOG.warn("Instagram Unified Login: operation={} http={} metaCode={} metaSubcode={}",
+                            operation, response.statusCode(), code, error.path("error_subcode").asInt());
+                }
                 if (code == 190 || code == 102 || response.statusCode() == 401) {
                     throw new StudioError(HttpStatus.CONFLICT, "instagram_reconnect_required");
                 }

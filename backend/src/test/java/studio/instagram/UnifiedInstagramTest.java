@@ -45,12 +45,13 @@ class UnifiedInstagramTest {
         String body = switch (exchange.getRequestURI().getPath()) {
             case "/v27.0/oauth/access_token" -> {
                 exchangeQuery.set(exchange.getRequestURI().getRawQuery());
-                yield "{\"access_token\":\"bisu-token\"}";
+                yield exchangeQuery.get().contains("redirect_uri=")
+                        ? "{\"error\":{\"code\":1}}" : "{\"access_token\":\"bisu-token\"}";
             }
             case "/v27.0/debug_token" -> "Bearer 123|secret".equals(authorization) ? debug.get() : "{}";
             case "/v27.0/me" -> "Bearer bisu-token".equals(authorization) ? "{\"client_business_id\":\"123456\"}" : "{}";
-            case "/v27.0/me/assigned_instagram_accounts" -> assigned.get();
-            case "/v27.0/789" -> "{\"id\":\"789\",\"username\":\"yagi_bbi\",\"followers_count\":0}";
+            case "/v27.0/me/assigned_instagram_accounts" -> "Bearer bisu-token".equals(authorization) ? assigned.get() : "{}";
+            case "/v27.0/789" -> "{\"error\":{\"code\":1}}";
             case "/v27.0/789/media" -> "{\"data\":[{\"id\":\"987\"}]}";
             default -> "{}";
         };
@@ -65,9 +66,11 @@ class UnifiedInstagramTest {
     void authorizesWithConfigurationAndReadsTheAssignedProfessionalAccount() {
         assertThat(client.authorize("one-time").toString()).startsWith("https://www.facebook.com/dialog/oauth?")
                 .contains("client_id=123", "config_id=456", "state=one-time", "prompt=login", "response_type=code")
+                .contains("redirect_uri=https%3A%2F%2Fstudio.example")
                 .doesNotContain("scope", "secret");
         var connection = client.connect("example+code", "789");
-        assertThat(exchangeQuery.get()).contains("code=example%2Bcode", "redirect_uri=https%3A%2F%2Fstudio.example");
+        assertThat(exchangeQuery.get()).contains("client_id=123", "client_secret=secret", "code=example%2Bcode")
+                .doesNotContain("redirect_uri");
         assertThat(connection.account()).isEqualTo("789");
         assertThat(connection.username()).isEqualTo("yagi_bbi");
         assertThat(connection.businessId()).isEqualTo("123456");
@@ -88,5 +91,16 @@ class UnifiedInstagramTest {
         assertThatThrownBy(() -> client.connect("code", null)).hasMessage("instagram_share_one_account");
         assigned.set("{\"data\":[]}");
         assertThatThrownBy(() -> client.connect("code", null)).hasMessage("instagram_no_shared_account");
+    }
+
+    @Test
+    void acceptsTemporaryMetadataFailureWithoutAcceptingInvalidTokensOrAccounts() {
+        debug.set("{\"error\":{\"code\":1,\"error_subcode\":99}}");
+        assertThat(client.connect("code", null).expiresAt()).isNull();
+        assigned.set("{\"error\":{\"code\":1}}");
+        assertThatThrownBy(() -> client.connect("code", null)).hasMessage("instagram_request_failed");
+        assigned.set("{\"data\":[{\"id\":\"789\",\"username\":\"yagi_bbi\"}]}");
+        debug.set("{\"data\":{\"is_valid\":false,\"app_id\":\"123\"}}");
+        assertThatThrownBy(() -> client.connect("code", null)).hasMessage("instagram_reconnect_required");
     }
 }

@@ -221,7 +221,12 @@ docker compose up --build -d
 | 서버 설정이 준비되지 않았다고 표시 | 사용 중인 로그인 방식의 App ID, App Secret, HTTPS 콜백을 확인합니다. Unified Login은 Configuration ID도 필요합니다. 설정을 입력한 뒤 해당 실행 블록을 다시 실행합니다. |
 | 콜백 주소 불일치 또는 인증 요청 만료 | Meta에 등록한 콜백과 `.env`의 값이 같은지 확인합니다. 같은 HTTPS 도메인과 같은 브라우저에서 로그인 버튼을 다시 누릅니다. |
 | Meta가 권한 또는 계정 접근을 거부 | `@yagi_bbi`의 공개 프로페셔널 상태, 앱 테스트 계정 등록 및 초대 수락, 필요한 권한의 접근 수준을 확인합니다. |
+| Meta 승인 후 Studio 첫 화면과 `Instagram이 요청을 처리하지 못했습니다` 문구가 표시 | 아래 블록으로 Unified Login 요청 단계와 Meta 오류 번호를 확인합니다. |
 | 게시물 일부에만 인사이트가 없음 | Meta가 해당 콘텐츠 유형과 시점에 제공하는 데이터인지 확인합니다. 지표마다 조회 가능 여부가 다릅니다. |
+
+```bash
+docker compose logs --since=10m backend | grep -F 'Instagram Unified Login:'
+```
 
 문제가 지속되면 위 로그에서 확인한 오류 문구를 공유하세요. App Secret, 토큰 및 콜백의 인증 코드가 포함된 부분은 제거합니다.
 
