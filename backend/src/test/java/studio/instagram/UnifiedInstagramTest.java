@@ -15,7 +15,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
+@ExtendWith(OutputCaptureExtension.class)
 class UnifiedInstagramTest {
     private HttpServer server;
     private UnifiedInstagram client;
@@ -23,6 +27,7 @@ class UnifiedInstagramTest {
             "{\"data\":[{\"id\":\"789\",\"username\":\"yagi_bbi\"}]}");
     private final AtomicReference<String> debug = new AtomicReference<>(
             "{\"data\":{\"is_valid\":true,\"app_id\":\"123\",\"expires_at\":0}}");
+    private final AtomicReference<String> exchangeBody = new AtomicReference<>("{\"access_token\":\"bisu-token\"}");
     private final AtomicReference<String> exchangeQuery = new AtomicReference<>();
 
     @BeforeEach
@@ -45,8 +50,7 @@ class UnifiedInstagramTest {
         String body = switch (exchange.getRequestURI().getPath()) {
             case "/v27.0/oauth/access_token" -> {
                 exchangeQuery.set(exchange.getRequestURI().getRawQuery());
-                yield exchangeQuery.get().contains("redirect_uri=")
-                        ? "{\"error\":{\"code\":1}}" : "{\"access_token\":\"bisu-token\"}";
+                yield exchangeBody.get();
             }
             case "/v27.0/debug_token" -> "Bearer 123|secret".equals(authorization) ? debug.get() : "{}";
             case "/v27.0/me" -> "Bearer bisu-token".equals(authorization) ? "{\"client_business_id\":\"123456\"}" : "{}";
@@ -56,7 +60,7 @@ class UnifiedInstagramTest {
             default -> "{}";
         };
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        exchange.sendResponseHeaders(200, bytes.length);
+        exchange.sendResponseHeaders(body.contains("\"error\":") ? 400 : 200, bytes.length);
         try (exchange; var output = exchange.getResponseBody()) {
             output.write(bytes);
         }
@@ -66,11 +70,11 @@ class UnifiedInstagramTest {
     void authorizesWithConfigurationAndReadsTheAssignedProfessionalAccount() {
         assertThat(client.authorize("one-time").toString()).startsWith("https://www.facebook.com/dialog/oauth?")
                 .contains("client_id=123", "config_id=456", "state=one-time", "prompt=login", "response_type=code")
-                .contains("redirect_uri=https%3A%2F%2Fstudio.example")
+                .contains("redirect_uri=https%3A%2F%2Fstudio.example", "override_default_response_type=true")
                 .doesNotContain("scope", "secret");
         var connection = client.connect("example+code", "789");
-        assertThat(exchangeQuery.get()).contains("client_id=123", "client_secret=secret", "code=example%2Bcode")
-                .doesNotContain("redirect_uri");
+        assertThat(exchangeQuery.get()).contains("client_id=123", "client_secret=secret", "code=example%2Bcode",
+                "redirect_uri=https%3A%2F%2Fstudio.example%2Fapi%2Foauth%2Finstagram%2Fcallback");
         assertThat(connection.account()).isEqualTo("789");
         assertThat(connection.username()).isEqualTo("yagi_bbi");
         assertThat(connection.businessId()).isEqualTo("123456");
@@ -102,5 +106,18 @@ class UnifiedInstagramTest {
         assigned.set("{\"data\":[{\"id\":\"789\",\"username\":\"yagi_bbi\"}]}");
         debug.set("{\"data\":{\"is_valid\":false,\"app_id\":\"123\"}}");
         assertThatThrownBy(() -> client.connect("code", null)).hasMessage("instagram_reconnect_required");
+    }
+
+    @Test
+    void reportsKnownExchangeErrorsWithoutLoggingProviderMessageOrRequestSecrets(CapturedOutput output) {
+        exchangeBody.set("""
+                {"error":{"code":1,"message":"Error validating client secret. sample-sensitive-text", "fbtrace_id":"Valid_Trace123"}}
+                """);
+        assertThatThrownBy(() -> client.connect("private-code", null)).hasMessage("meta_oauth_credentials_invalid");
+        assertThat(output.getAll()).contains("operation=oauth/access_token", "trace=Valid_Trace123")
+                .doesNotContain("sample-sensitive-text", "private-code", "client_secret=");
+
+        exchangeBody.set("{\"error\":{\"code\":100,\"message\":\"redirect_uri must match\"}}");
+        assertThatThrownBy(() -> client.connect("code", null)).hasMessage("meta_oauth_redirect_invalid");
     }
 }

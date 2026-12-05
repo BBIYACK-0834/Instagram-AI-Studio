@@ -11,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -217,8 +218,19 @@ class InstagramClient {
                 JsonNode error = body.path("error");
                 int code = error.path("code").asInt(body.path("code").asInt());
                 if (operation != null) {
-                    LOG.warn("Instagram Unified Login: operation={} http={} metaCode={} metaSubcode={}",
-                            operation, response.statusCode(), code, error.path("error_subcode").asInt());
+                    String trace = error.path("fbtrace_id").asText();
+                    LOG.warn("Instagram Unified Login: operation={} http={} metaCode={} metaSubcode={} trace={}",
+                            operation, response.statusCode(), code, error.path("error_subcode").asInt(),
+                            trace.matches("[A-Za-z0-9_-]{8,64}") ? trace : "unavailable");
+                    if ("oauth/access_token".equals(operation)) {
+                        String message = error.path("message").asText().toLowerCase(Locale.ROOT);
+                        if (message.contains("error validating client secret") || message.contains("invalid client secret")) {
+                            throw new StudioError(HttpStatus.BAD_GATEWAY, "meta_oauth_credentials_invalid");
+                        }
+                        if (message.contains("redirect_uri") || message.contains("redirect uri")) {
+                            throw new StudioError(HttpStatus.BAD_GATEWAY, "meta_oauth_redirect_invalid");
+                        }
+                    }
                 }
                 if (code == 190 || code == 102 || response.statusCode() == 401) {
                     throw new StudioError(HttpStatus.CONFLICT, "instagram_reconnect_required");

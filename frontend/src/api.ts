@@ -24,6 +24,8 @@ export type PerformanceReport = {
 
 const messages: Record<string, string> = {
   meta_not_configured: '서버에 Meta 앱 정보와 HTTPS 콜백 주소를 설정해 주세요.',
+  meta_oauth_credentials_invalid: 'Meta가 앱 시크릿을 거부했습니다. Meta 앱 설정 → 기본에서 앱 ID와 앱 시크릿을 함께 확인해 주세요.',
+  meta_oauth_redirect_invalid: 'Meta가 로그인 콜백 주소를 거부했습니다. Meta의 Redirect URL과 Studio의 OAuth 콜백 주소가 같은지 확인해 주세요.',
   oauth_denied: 'Instagram 연결이 취소되었거나 권한이 거부되었습니다.',
   oauth_state_invalid: '로그인 요청이 만료되었거나 현재 브라우저에서 시작한 요청이 아닙니다. 다시 시작해 주세요.',
   instagram_permission_missing: 'Meta 앱의 권한이나 계정에 부여된 접근 수준을 확인해 주세요.',

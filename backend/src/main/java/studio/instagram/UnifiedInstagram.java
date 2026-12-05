@@ -54,13 +54,14 @@ class UnifiedInstagram {
     URI authorize(String state) {
         if (!configured()) throw new StudioError(HttpStatus.SERVICE_UNAVAILABLE, "meta_not_configured");
         return InstagramClient.withQuery(LOGIN, Map.of("client_id", appId, "config_id", configId,
-                "redirect_uri", redirectUri, "response_type", "code", "prompt", "login", "state", state));
+                "redirect_uri", redirectUri, "response_type", "code", "override_default_response_type", "true",
+                "prompt", "login", "state", state));
     }
 
     Connection connect(String code, String expectedId) {
         if (!configured()) throw new StudioError(HttpStatus.SERVICE_UNAVAILABLE, "meta_not_configured");
         JsonNode response = api.unifiedGraph("oauth/access_token",
-                Map.of("client_id", appId, "client_secret", secret, "code", code), null);
+                Map.of("client_id", appId, "client_secret", secret, "redirect_uri", redirectUri, "code", code), null);
         String token = InstagramClient.required(response, "access_token");
         String businessId = InstagramClient.required(api.unifiedGraph("me", Map.of("fields", "client_business_id"), token),
                 "client_business_id");

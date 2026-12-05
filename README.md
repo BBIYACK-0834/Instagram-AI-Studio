@@ -221,14 +221,61 @@ docker compose up --build -d
 | 서버 설정이 준비되지 않았다고 표시 | 사용 중인 로그인 방식의 App ID, App Secret, HTTPS 콜백을 확인합니다. Unified Login은 Configuration ID도 필요합니다. 설정을 입력한 뒤 해당 실행 블록을 다시 실행합니다. |
 | 콜백 주소 불일치 또는 인증 요청 만료 | Meta에 등록한 콜백과 `.env`의 값이 같은지 확인합니다. 같은 HTTPS 도메인과 같은 브라우저에서 로그인 버튼을 다시 누릅니다. |
 | Meta가 권한 또는 계정 접근을 거부 | `@yagi_bbi`의 공개 프로페셔널 상태, 앱 테스트 계정 등록 및 초대 수락, 필요한 권한의 접근 수준을 확인합니다. |
-| Meta 승인 후 Studio 첫 화면과 `Instagram이 요청을 처리하지 못했습니다` 문구가 표시 | 아래 블록으로 Unified Login 요청 단계와 Meta 오류 번호를 확인합니다. |
+| Meta 승인 후 Studio 첫 화면과 `Instagram이 요청을 처리하지 못했습니다` 문구가 표시 | 아래 블록으로 Unified Login 요청 단계와 Meta 오류 번호를 확인합니다. `operation=oauth/access_token`이면 이어지는 앱 자격 증명 확인 블록을 실행합니다. |
 | 게시물 일부에만 인사이트가 없음 | Meta가 해당 콘텐츠 유형과 시점에 제공하는 데이터인지 확인합니다. 지표마다 조회 가능 여부가 다릅니다. |
 
 ```bash
 docker compose logs --since=10m backend | grep -F 'Instagram Unified Login:'
 ```
 
-문제가 지속되면 위 로그에서 확인한 오류 문구를 공유하세요. App Secret, 토큰 및 콜백의 인증 코드가 포함된 부분은 제거합니다.
+#### Meta 앱 자격 증명 확인
+
+아래 블록은 실행 중인 백엔드가 받은 Meta 앱 ID와 앱 시크릿이 짝을 이루는지 확인합니다. 서버 설정을 변경하지 않으며 시크릿과 발급된 앱 토큰을 출력하지 않습니다. [Meta 앱 토큰 문서](https://developers.facebook.com/documentation/facebook-login/guides/access-tokens#apptokens)
+
+```bash
+python3 - <<'PY'
+import json
+import subprocess
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+config = subprocess.run(
+    ["docker", "compose", "exec", "-T", "backend", "sh", "-c",
+     'printf "%s\\n" "$INSTAGRAM_UNIFIED_APP_ID" "$INSTAGRAM_UNIFIED_APP_SECRET"'],
+    capture_output=True, text=True,
+)
+values = config.stdout.splitlines()
+if config.returncode or len(values) != 2 or not all(values):
+    raise SystemExit("실행 중인 백엔드에서 Meta 앱 정보를 읽을 수 없습니다.")
+app_id, app_secret = values
+query = urlencode({"client_id": app_id, "client_secret": app_secret, "grant_type": "client_credentials"})
+try:
+    with urlopen("https://graph.facebook.com/oauth/access_token?" + query, timeout=12) as response:
+        result = json.load(response)
+except HTTPError as error:
+    try:
+        result = json.load(error)
+    except ValueError:
+        result = {}
+    detail = result.get("error") if isinstance(result, dict) else None
+    detail = detail if isinstance(detail, dict) else {}
+    code = detail.get("code")
+    code = code if isinstance(code, int) else "확인 불가"
+    if "client secret" in str(detail.get("message", "")).lower():
+        print("Meta가 앱 시크릿을 거부했습니다. 앱 설정 → 기본의 값으로 다시 설정하세요.")
+    raise SystemExit(f"Meta 앱 확인 실패 (HTTP {error.code}, Meta 코드 {code})") from None
+except (URLError, TimeoutError, ValueError):
+    raise SystemExit("Meta에서 앱 자격 증명 확인 응답을 받지 못했습니다.") from None
+
+if isinstance(result, dict) and result.get("access_token"):
+    print("Meta 앱 ID 및 앱 시크릿 확인 완료")
+else:
+    raise SystemExit("Meta가 앱 토큰을 반환하지 않았습니다.")
+PY
+```
+
+문제가 지속되면 위 로그의 실패 단계, 오류 번호, `trace` 값 또는 앱 확인 결과를 공유하세요.
 
 ### Meta 권한과 공개 운영
 
