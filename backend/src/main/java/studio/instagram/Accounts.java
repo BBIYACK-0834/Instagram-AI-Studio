@@ -9,6 +9,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,26 +23,25 @@ import org.springframework.transaction.support.TransactionTemplate;
 class Accounts {
     private static final Logger LOG = LoggerFactory.getLogger(Accounts.class);
     private static final String ACCOUNT_COLUMNS = """
-            instagram_id, owner_id, username, token_ciphertext, token_issued_at, token_expires_at, needs_reconnect
+            instagram_id, owner_id, username, token_ciphertext, token_issued_at, token_expires_at, needs_reconnect, meta_login_config_id
             """;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final InstagramClient instagram;
     private final TokenCipher cipher;
+    private final UnifiedInstagram unified;
 
-    Accounts(JdbcTemplate db, TransactionTemplate tx, InstagramClient instagram, TokenCipher cipher) {
+    Accounts(JdbcTemplate db, TransactionTemplate tx, InstagramClient instagram, TokenCipher cipher, UnifiedInstagram unified) {
         this.db = db;
         this.tx = tx;
         this.instagram = instagram;
         this.cipher = cipher;
+        this.unified = unified;
     }
 
     UUID connect(String code, UUID linkOwner, String expectedInstagramId) {
-        InstagramClient.Token token = instagram.exchange(code);
-        JsonNode profile = instagram.profile(token.value());
-        String id = InstagramClient.required(profile, "user_id");
-        InstagramClient.requireId(id);
-        String username = InstagramClient.required(profile, "username");
+        var connection = unified.enabled() ? unified.connect(code, expectedInstagramId) : legacyConnection(code);
+        String id = connection.account();
         if (expectedInstagramId != null && !expectedInstagramId.equals(id)) {
             throw new StudioError(HttpStatus.CONFLICT, "wrong_instagram_account");
         }
@@ -68,15 +68,26 @@ class Accounts {
             OffsetDateTime issued = now();
             db.update("""
                     INSERT INTO instagram_accounts
-                        (instagram_id, owner_id, username, token_ciphertext, token_issued_at, token_expires_at)
-                    VALUES (?,?,?,?,?,?)
+                        (instagram_id, owner_id, username, token_ciphertext, token_issued_at, token_expires_at,
+                         meta_business_id, meta_login_config_id)
+                    VALUES (?,?,?,?,?,?,?,?)
                     ON CONFLICT (instagram_id) DO UPDATE SET username=excluded.username,
                         token_ciphertext=excluded.token_ciphertext, token_issued_at=excluded.token_issued_at,
-                        token_expires_at=excluded.token_expires_at, needs_reconnect=false
-                    """, id, owner, username, cipher.encrypt(id, token.value()), issued,
-                    issued.plusSeconds(token.expiresIn()));
+                        token_expires_at=excluded.token_expires_at, needs_reconnect=false,
+                        meta_business_id=excluded.meta_business_id, meta_login_config_id=excluded.meta_login_config_id
+                    """, id, owner, connection.username(), cipher.encrypt(id, connection.token()), issued,
+                    connection.expiresAt(), connection.businessId(), connection.configId());
             return owner;
         });
+    }
+
+    private UnifiedInstagram.Connection legacyConnection(String code) {
+        InstagramClient.Token token = instagram.exchange(code);
+        JsonNode profile = instagram.profile(token.value());
+        String id = InstagramClient.required(profile, "user_id");
+        InstagramClient.requireId(id);
+        return new UnifiedInstagram.Connection(id, InstagramClient.required(profile, "username"),
+                token.value(), now().plusSeconds(token.expiresIn()), null, null);
     }
 
     List<AccountView> list(UUID owner) {
@@ -86,8 +97,9 @@ class Accounts {
                   FROM instagram_accounts a JOIN studio_users u ON u.id = a.owner_id
                  WHERE a.owner_id = ? ORDER BY primary_account DESC, a.connected_at
                 """, (rs, row) -> {
-            Instant expiry = rs.getObject("token_expires_at", OffsetDateTime.class).toInstant();
-            boolean reconnect = rs.getBoolean("needs_reconnect") || !expiry.isAfter(Instant.now());
+            OffsetDateTime expiresAt = rs.getObject("token_expires_at", OffsetDateTime.class);
+            Instant expiry = expiresAt == null ? null : expiresAt.toInstant();
+            boolean reconnect = rs.getBoolean("needs_reconnect") || expiry != null && !expiry.isAfter(Instant.now());
             return new AccountView(rs.getString("instagram_id"), rs.getString("username"), expiry, reconnect,
                     rs.getBoolean("primary_account"));
         }, owner);
@@ -110,12 +122,17 @@ class Accounts {
         });
     }
 
-    <T> T withAccount(UUID owner, String id, Function<String, T> request) {
+    <T> T withAccount(UUID owner, String id, BiFunction<InstagramClient, String, T> request) {
         Account current = ownedAccount(owner, id);
-        if (current.needsReconnect() || !current.expiresAt().isAfter(now())) {
+        if (current.needsReconnect() || current.expiresAt() != null && !current.expiresAt().isAfter(now())) {
             throw new StudioError(HttpStatus.CONFLICT, "instagram_reconnect_required");
         }
-        return useToken(current, request);
+        InstagramClient api = current.unified() ? unified.api() : instagram;
+        return useToken(current, token -> request.apply(api, token));
+    }
+
+    JsonNode profile(UUID owner, String id) {
+        return withAccount(owner, id, (api, token) -> api == instagram ? api.profile(token) : api.profile(id, token));
     }
 
     @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT1M")
@@ -123,7 +140,7 @@ class Accounts {
         OffsetDateTime now = now();
         List<String> due = db.queryForList("""
                 SELECT instagram_id FROM instagram_accounts
-                 WHERE NOT needs_reconnect AND token_issued_at <= ? AND token_expires_at > ?
+                 WHERE meta_login_config_id IS NULL AND NOT needs_reconnect AND token_issued_at <= ? AND token_expires_at > ?
                    AND token_expires_at <= ? ORDER BY token_expires_at LIMIT 25
                 """, String.class, now.minusDays(1), now, now.plusDays(7));
         for (String id : due) {
@@ -138,7 +155,7 @@ class Accounts {
     private void refresh(String id) {
         Account current = lookup(id);
         OffsetDateTime now = now();
-        if (current == null || current.needsReconnect() || !current.expiresAt().isAfter(now)
+        if (current == null || current.unified() || current.needsReconnect() || !current.expiresAt().isAfter(now)
                 || current.expiresAt().isAfter(now.plusDays(7)) || current.issuedAt().isAfter(now.minusDays(1))) {
             return;
         }
@@ -181,7 +198,8 @@ class Accounts {
     private static Account account(ResultSet rs) throws SQLException {
         return new Account(rs.getString("instagram_id"), rs.getObject("owner_id", UUID.class),
                 rs.getString("token_ciphertext"), rs.getObject("token_issued_at", OffsetDateTime.class),
-                rs.getObject("token_expires_at", OffsetDateTime.class), rs.getBoolean("needs_reconnect"));
+                rs.getObject("token_expires_at", OffsetDateTime.class), rs.getBoolean("needs_reconnect"),
+                rs.getString("meta_login_config_id") != null);
     }
 
     private static OffsetDateTime now() {
@@ -190,5 +208,5 @@ class Accounts {
 
     record AccountView(String id, String username, Instant expiresAt, boolean needsReconnect, boolean primaryAccount) {}
     private record Account(String id, UUID ownerId, String ciphertext, OffsetDateTime issuedAt,
-                           OffsetDateTime expiresAt, boolean needsReconnect) {}
+                           OffsetDateTime expiresAt, boolean needsReconnect, boolean unified) {}
 }

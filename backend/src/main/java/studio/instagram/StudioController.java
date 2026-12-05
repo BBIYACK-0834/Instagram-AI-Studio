@@ -26,11 +26,13 @@ class StudioController {
     private static final String SESSION_USER = "studio.user";
     private static final String SESSION_OAUTH = "studio.oauth";
     private final InstagramClient instagram;
+    private final UnifiedInstagram unified;
     private final Accounts accounts;
     private final InstagramData data;
 
-    StudioController(InstagramClient instagram, Accounts accounts, InstagramData data) {
+    StudioController(InstagramClient instagram, Accounts accounts, InstagramData data, UnifiedInstagram unified) {
         this.instagram = instagram;
+        this.unified = unified;
         this.accounts = accounts;
         this.data = data;
     }
@@ -43,8 +45,10 @@ class StudioController {
     @GetMapping("/session")
     SessionView session(HttpServletRequest request) {
         UUID owner = user(request);
-        return new SessionView(owner != null, instagram.configured(), instagram.publicCallbackUrl(),
-                owner == null ? List.of() : accounts.list(owner));
+        boolean useUnified = unified.enabled();
+        return new SessionView(owner != null, useUnified ? unified.configured() : instagram.configured(),
+                useUnified ? unified.callbackUrl() : instagram.publicCallbackUrl(),
+                useUnified ? "unified" : "instagram", owner == null ? List.of() : accounts.list(owner));
     }
 
     // The required custom header keeps cross-origin forms from starting or changing a session.
@@ -76,7 +80,7 @@ class StudioController {
         };
 
         String state = UUID.randomUUID().toString();
-        URI url = instagram.authorize(state, true);
+        URI url = unified.enabled() ? unified.authorize(state) : instagram.authorize(state, true);
         request.getSession(true).setAttribute(SESSION_OAUTH,
                 new OAuthAttempt(state, owner, account, Instant.now().plus(Duration.ofMinutes(10))));
         return Map.of("url", url.toString());
@@ -178,6 +182,7 @@ class StudioController {
     }
 
     record SessionView(boolean signedIn, boolean instagramConfigured, String instagramCallbackUrl,
+                       String instagramLoginMode,
                        List<Accounts.AccountView> accounts) {}
     private record OAuthAttempt(String state, UUID owner, String expectedAccount, Instant deadline) {}
 }

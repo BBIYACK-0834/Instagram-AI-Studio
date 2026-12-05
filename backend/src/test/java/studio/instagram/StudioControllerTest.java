@@ -16,7 +16,7 @@ class StudioControllerTest {
     private final InstagramClient instagram = mock(InstagramClient.class);
     private final Accounts accounts = mock(Accounts.class);
     private final InstagramData data = mock(InstagramData.class);
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new StudioController(instagram, accounts, data)).build();
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new StudioController(instagram, accounts, data, mock(UnifiedInstagram.class))).build();
 
     @BeforeEach
     void configureLogin() {

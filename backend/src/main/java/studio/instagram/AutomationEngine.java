@@ -6,7 +6,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.*;
 import java.util.*;
-import java.util.function.Function;
+import java.util.function.BiFunction;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -22,7 +22,6 @@ class AutomationEngine {
     private final ContentWorkerClient worker;
     private final InstagramData data;
     private final Accounts accounts;
-    private final InstagramClient instagram;
     private final boolean publishEnabled;
     private final WorkDrafts drafts;
     @Value("${studio.legacy-ai.enabled:false}")
@@ -31,7 +30,7 @@ class AutomationEngine {
     private final long imageCost;
 
     AutomationEngine(ContentStudio studio, ContentWorkerClient worker, InstagramData data, Accounts accounts,
-            InstagramClient instagram, WorkDrafts drafts, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
+            WorkDrafts drafts, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
             @Value("${STUDIO_TEXT_RESERVE_MICROUSD:100000}") long textCost,
             @Value("${STUDIO_IMAGE_RESERVE_MICROUSD:250000}") long imageCost) {
         if (textCost <= 0 || imageCost <= 0 || textCost > 100_000_000 || imageCost > 100_000_000) {
@@ -41,7 +40,6 @@ class AutomationEngine {
         this.worker = worker;
         this.data = data;
         this.accounts = accounts;
-        this.instagram = instagram;
         this.drafts = drafts;
         this.publishEnabled = publishEnabled;
         this.textCost = textCost;
@@ -278,7 +276,7 @@ class AutomationEngine {
         if (!publishEnabled) throw ContentStudio.bad("publishing_disabled");
         if (!postingAllowed(job)) return;
         String caption = caption(job.plan());
-        String id = withToken(job, token -> switch (job.format()) {
+        String id = withToken(job, (instagram, token) -> switch (job.format()) {
             case "REEL" -> instagram.createContainer(job.account(), Map.of(
                     "media_type", "REELS", "video_url", worker.delivery(job.id(), "reel.mp4"),
                     "caption", caption, "share_to_feed", "true"), token);
@@ -305,7 +303,7 @@ class AutomationEngine {
     private void ready(Job job) {
         if (!publishEnabled) throw ContentStudio.bad("publishing_disabled");
         if (!postingAllowed(job)) return;
-        String status = withToken(job, token -> instagram.containerStatus(job.container(), token));
+        String status = withToken(job, (instagram, token) -> instagram.containerStatus(job.container(), token));
         switch (status) {
             case "FINISHED" -> send(job);
             case "IN_PROGRESS" -> {
@@ -319,7 +317,7 @@ class AutomationEngine {
     }
 
     private void send(Job job) {
-        withToken(job, token -> {
+        withToken(job, (instagram, token) -> {
             boolean sending = Boolean.TRUE.equals(studio.tx.execute(status -> {
                 ObjectNode config = studio.config(job.owner(), job.account(), true);
                 if (config.path("paused").asBoolean()) {
@@ -351,7 +349,7 @@ class AutomationEngine {
     }
 
     private void verify(Job job) {
-        JsonNode media = withToken(job, token -> instagram.verifyPublishedMedia(job.media(), token));
+        JsonNode media = withToken(job, (instagram, token) -> instagram.verifyPublishedMedia(job.media(), token));
         if (!job.media().equals(media.path("id").asText()) || media.path("permalink").asText("").isBlank()
                 || media.path("owner").path("id").asText("").isBlank()) {
             throw ContentStudio.bad("published_media_not_confirmed");
@@ -480,7 +478,7 @@ class AutomationEngine {
         });
     }
 
-    private <T> T withToken(Job job, Function<String, T> operation) {
+    private <T> T withToken(Job job, BiFunction<InstagramClient, String, T> operation) {
         return accounts.withAccount(job.owner(), job.account(), operation);
     }
 

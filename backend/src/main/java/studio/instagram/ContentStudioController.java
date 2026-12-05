@@ -13,16 +13,14 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 class ContentStudioController {
     private final ContentStudio studio;
     private final ContentWorkerClient worker;
-    private final InstagramClient instagram;
     private final InstagramData data;
     private final WorkDrafts drafts;
     private final WorkInsights insights;
 
-    ContentStudioController(ContentStudio studio, ContentWorkerClient worker, InstagramClient instagram,
+    ContentStudioController(ContentStudio studio, ContentWorkerClient worker,
                             InstagramData data, WorkDrafts drafts, WorkInsights insights) {
         this.studio = studio;
         this.worker = worker;
-        this.instagram = instagram;
         this.data = data;
         this.drafts = drafts;
         this.insights = insights;
@@ -116,9 +114,9 @@ class ContentStudioController {
             @PathVariable String action, @RequestBody JsonNode body) {
         UUID owner = StudioController.requireUser(request);
         if (action.equals("reconcile")) {
-            studio.submitReconciliation(owner, account, id, body.path("mediaId").asText(), instagram);
+            studio.submitReconciliation(owner, account, id, body.path("mediaId").asText());
         } else if (action.equals("dismiss-unpublished")) {
-            studio.dismissUnpublished(owner, account, id, instagram);
+            studio.dismissUnpublished(owner, account, id);
         } else {
             studio.action(owner, account, id, action, body);
         }

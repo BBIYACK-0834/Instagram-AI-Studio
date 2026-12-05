@@ -2,6 +2,7 @@ package studio.instagram;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,6 +23,7 @@ class AccountsPostgresTest {
     @Autowired Accounts accounts;
     @Autowired JdbcTemplate db;
     @MockitoBean InstagramClient instagram;
+    @MockitoBean UnifiedInstagram unified;
 
     @Test
     void createsIsolatedOwnersAndDeletesOnlyTheSelectedConnection() throws Exception {
@@ -58,7 +60,7 @@ class AccountsPostgresTest {
 
         accounts.refreshExpiringTokens();
 
-        String refreshed = accounts.withAccount(owner, "005", token -> "received:" + token);
+        String refreshed = accounts.withAccount(owner, "005", (api, token) -> "received:" + token);
         assertThat(refreshed).isEqualTo("received:refreshed");
         assertThat(accounts.list(owner).getFirst().expiresAt()).isAfter(now.plusDays(45).toInstant());
         assertThat(db.queryForObject("SELECT token_ciphertext FROM instagram_accounts WHERE instagram_id='005'", String.class))
@@ -74,10 +76,35 @@ class AccountsPostgresTest {
                 now.minusDays(2), now.minusDays(1));
 
         assertThat(accounts.list(owner).getFirst().needsReconnect()).isTrue();
-        assertThatThrownBy(() -> accounts.withAccount(owner, "006", token -> token))
+        assertThatThrownBy(() -> accounts.withAccount(owner, "006", (api, token) -> token))
                 .hasMessage("instagram_reconnect_required");
         assertThat(accounts.connect("expired", owner, "006")).isEqualTo(owner);
         assertThat(accounts.list(owner).getFirst().needsReconnect()).isFalse();
+    }
+
+    @Test
+    void reconnectingWithUnifiedLoginKeepsTheOwnerAndRoutesExistingAccountsByTokenType() throws Exception {
+        arrange("007", "primary");
+        arrange("008", "extra");
+        UUID owner = accounts.connect("primary", null, null);
+        accounts.connect("extra", owner, null);
+
+        InstagramClient unifiedApi = mock(InstagramClient.class);
+        when(unified.enabled()).thenReturn(true);
+        when(unified.api()).thenReturn(unifiedApi);
+        when(unified.connect("unified-code", "007")).thenReturn(new UnifiedInstagram.Connection(
+                "007", "primary", "new-meta-token", null, "301", "302"));
+        when(unifiedApi.profile("007", "new-meta-token")).thenReturn(new ObjectMapper().readTree("""
+                {"username":"primary","followers_count":10}
+                """));
+
+        assertThat(accounts.connect("unified-code", owner, "007")).isEqualTo(owner);
+        assertThat(accounts.list(owner).getFirst().expiresAt()).isNull();
+        assertThat(accounts.profile(owner, "007").path("followers_count").asInt()).isEqualTo(10);
+        assertThat(accounts.profile(owner, "008").path("username").asText()).isEqualTo("extra");
+        var stored = db.queryForMap("SELECT meta_business_id,meta_login_config_id,token_ciphertext FROM instagram_accounts WHERE instagram_id='007'");
+        assertThat(stored).containsEntry("meta_business_id", "301").containsEntry("meta_login_config_id", "302");
+        assertThat(stored.get("token_ciphertext").toString()).doesNotContain("new-meta-token");
     }
 
     private void arrange(String id, String username) throws Exception {

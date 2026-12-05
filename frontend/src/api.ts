@@ -1,8 +1,9 @@
 export type Account = {
-  id: string; username: string; expiresAt: string; needsReconnect: boolean; primaryAccount: boolean;
+  id: string; username: string; expiresAt: string | null; needsReconnect: boolean; primaryAccount: boolean;
 };
 export type Session = {
-  signedIn: boolean; instagramConfigured: boolean; instagramCallbackUrl: string | null; accounts: Account[];
+  signedIn: boolean; instagramConfigured: boolean; instagramCallbackUrl: string | null;
+  instagramLoginMode?: 'instagram' | 'unified'; accounts: Account[];
 };
 export type Profile = {
   username: string; name?: string; followers_count?: number; follows_count?: number;
@@ -29,6 +30,8 @@ const messages: Record<string, string> = {
   instagram_reconnect_required: 'Instagram 인증이 만료되었거나 취소되었습니다. 계정을 다시 연결해 주세요.',
   instagram_rate_limited: 'Instagram API 요청 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.',
   wrong_instagram_account: '다시 연결하려는 Instagram 계정으로 로그인해 주세요.',
+  instagram_no_shared_account: 'Meta에서 비즈니스 포트폴리오와 연결할 Instagram 프로페셔널 계정을 선택해 주세요.',
+  instagram_share_one_account: 'Meta의 계정 선택 화면에서 연결할 Instagram 계정 한 개만 선택해 주세요.',
   instagram_already_connected: '이 Instagram 계정은 다른 Studio 사용자에게 연결되어 있습니다.',
   use_primary_instagram: 'Studio에 처음 연결한 대표 Instagram 계정으로 로그인해 주세요.',
   instagram_unreachable: 'Instagram 응답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.',

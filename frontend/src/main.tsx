@@ -319,7 +319,8 @@ function App() {
         {!session.accounts.length && <p>연결된 계정이 없습니다.</p>}
         {session.accounts.map(account => <div className="account-row" key={account.id}>
           <span className="avatar-placeholder"><Instagram size={23} /></span>
-          <div className="account-detail"><h2>@{account.username} {account.primaryAccount && <small>대표 계정</small>}</h2><p>{account.needsReconnect ? '재연결 필요' : '토큰 만료 예정 · ' + date.format(new Date(account.expiresAt)) + ' KST'}</p></div>
+          <div className="account-detail"><h2>@{account.username} {account.primaryAccount && <small>대표 계정</small>}</h2><p>{account.needsReconnect ? '재연결 필요'
+            : account.expiresAt ? '토큰 만료 예정 · ' + date.format(new Date(account.expiresAt)) + ' KST' : '연결됨 · Meta 만료일 정보 없음'}</p></div>
           <div className="account-actions"><button className="button subtle" disabled={busy || !ready} onClick={() => start('reconnect', account.id)}>다시 연결</button>
             <button className="button subtle" disabled={busy} onClick={() => setConfirm(account)}>연결 해제</button></div>
         </div>)}

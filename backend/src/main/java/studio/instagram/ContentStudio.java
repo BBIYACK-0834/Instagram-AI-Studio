@@ -284,12 +284,12 @@ class ContentStudio {
         });
     }
 
-    void submitReconciliation(UUID owner, String account, UUID id, String mediaId, InstagramClient instagram) {
+    void submitReconciliation(UUID owner, String account, UUID id, String mediaId) {
         own(owner, account);
         InstagramClient.requireId(mediaId);
         Map<String, Object> run = row(id, owner, account);
         requireState((String) run.get("state"), "PUBLISH_UNCERTAIN");
-        accounts.withAccount(owner, account, token -> {
+        accounts.withAccount(owner, account, (instagram, token) -> {
             JsonNode media = instagram.verifyPublishedMedia(mediaId, token);
             if (media.path("owner").path("id").asText().isBlank()) throw bad("media_not_owned");
             String expected = AutomationEngine.caption(read(run.get("plan")));
@@ -307,12 +307,12 @@ class ContentStudio {
         });
     }
 
-    void dismissUnpublished(UUID owner, String account, UUID id, InstagramClient instagram) {
+    void dismissUnpublished(UUID owner, String account, UUID id) {
         own(owner, account);
         Map<String, Object> run = row(id, owner, account);
         requireState((String) run.get("state"), "PUBLISH_UNCERTAIN");
         String container = (String) run.get("container_id");
-        String metaStatus = accounts.withAccount(owner, account, token -> instagram.containerStatus(container, token));
+        String metaStatus = accounts.withAccount(owner, account, (instagram, token) -> instagram.containerStatus(container, token));
         if (!Set.of("ERROR", "EXPIRED").contains(metaStatus)) throw bad("container_not_confirmed_unpublished");
         tx.executeWithoutResult(status -> transition(id, "PUBLISH_UNCERTAIN", "CANCELLED", null, null));
     }

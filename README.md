@@ -9,7 +9,7 @@ Studio는 내 PC 또는 GitHub Codespaces에서 실행할 수 있습니다. 각 
 | 목표 | 진행 범위 |
 | --- | --- |
 | Studio 화면만 열기 | 1~3단계 |
-| 실제 Instagram 계정 연결 | 1~7단계 |
+| 실제 Instagram 계정 연결 | [Meta 앱에서 Unified Login 설정](#4-unified-login과-테스트-계정-설정) → [Studio에 반영 및 계정 연결](#5-meta-설정을-codespace에-반영하고-계정-연결) |
 | Codespaces에서 실행·Instagram 테스트 | [GitHub Codespaces에서 실행하기](#github-codespaces에서-실행하기) |
 | Work 이미지·캡션 전송과 예약 | 아래 **ChatGPT Work에서 이미지 초안 보내기** |
 | 네이버 블로그 예약 등록 | 아래 **네이버 블로그 Playwright 실행기** |
@@ -19,7 +19,7 @@ Studio는 내 PC 또는 GitHub Codespaces에서 실행할 수 있습니다. 각 
 
 1. [Git](https://git-scm.com/downloads)과 [Docker Desktop](https://docs.docker.com/desktop/)을 설치합니다. Linux에서는 [Docker Engine과 Compose 플러그인](https://docs.docker.com/compose/install/linux/)을 사용할 수 있습니다.
 2. Docker Desktop을 실행합니다. Windows에서 WSL 2 설치 또는 업데이트가 필요하면 [Docker Desktop의 Windows 설치 안내](https://docs.docker.com/desktop/setup/install/windows-install/)에 따라 설정한 뒤 Docker Desktop을 다시 엽니다.
-3. Windows에서는 **PowerShell**, macOS와 Linux에서는 **터미널**을 열어 아래 명령을 실행합니다. `docker info`가 `linux`를 출력하면 이 프로젝트의 컨테이너를 실행할 준비가 된 것입니다.
+3. Windows에서는 **PowerShell**, macOS와 Linux에서는 **터미널**을 열어 아래 명령을 실행합니다. 아래 Docker 엔진 확인 명령이 `linux`를 출력하면 이 프로젝트의 컨테이너를 실행할 준비가 된 것입니다.
 
 ```text
 git --version
@@ -29,7 +29,13 @@ git clone --branch integration/sns-naver https://github.com/BBIYACK-0834/Instagr
 cd Instagram-AI-Studio
 ```
 
-이미 저장소를 내려받았다면 프로젝트 폴더에서 `git fetch origin` 후 `git switch integration/sns-naver`를 실행합니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
+이미 저장소를 내려받았다면 프로젝트 폴더에서 아래 블록을 실행합니다. 이후 명령은 모두 `compose.yaml`이 있는 프로젝트 루트에서 실행합니다.
+
+```bash
+git fetch origin
+git switch integration/sns-naver
+git pull --ff-only origin integration/sns-naver
+```
 
 ### 2. 로컬 환경변수 만들기
 
@@ -69,8 +75,8 @@ openssl rand -base64 32
 | `TOKEN_ENCRYPTION_KEY` | 생성한 32바이트 Base64 키 |
 | `STUDIO_PORT` | 기본값 `8080` |
 | `COOKIE_SECURE` | 로컬 HTTP 확인 시 `false` |
-| `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET`, `INSTAGRAM_REDIRECT_URI` | 6단계에서 입력 |
-| `INSTAGRAM_GRAPH_VERSION` | 기본값 `v25.0` |
+| `INSTAGRAM_UNIFIED_APP_ID`, `INSTAGRAM_UNIFIED_APP_SECRET`, `INSTAGRAM_UNIFIED_CONFIG_ID`, `INSTAGRAM_REDIRECT_URI` | HTTPS 주소와 Meta 구성을 준비한 뒤 입력 |
+| `INSTAGRAM_UNIFIED_GRAPH_VERSION` | 기본값 `v27.0` |
 | `STUDIO_WORKER_KEY` | Work 초안 전송 또는 Studio 직접 파일 선택을 사용할 때 설정 |
 
 이미 실행한 프로젝트라면 기존 `DATABASE_PASSWORD`와 `TOKEN_ENCRYPTION_KEY`를 유지하세요. PostgreSQL은 처음 DB를 초기화할 때 비밀번호를 적용하고, 이미 저장된 Instagram 토큰은 당시 암호화 키로 복호화합니다. `.env`는 Git에서 제외됩니다.
@@ -83,7 +89,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-첫 실행은 컨테이너 이미지와 빌드 의존성을 내려받습니다. PostgreSQL이 준비되면 Spring Boot가 시작하고 Flyway가 테이블을 생성합니다. `docker compose ps`에서 `db`가 `healthy`이고 `backend`, `frontend`, `ai`가 실행 중인지 확인합니다.
+첫 실행은 컨테이너 이미지와 빌드 의존성을 내려받습니다. PostgreSQL이 준비되면 Spring Boot가 시작하고 Flyway가 테이블을 생성합니다. 위 마지막 명령의 출력에서 `db`가 `healthy`이고 `backend`, `frontend`, `ai`가 실행 중인지 확인합니다.
 
 | 확인 대상 | 주소 또는 명령 |
 | --- | --- |
@@ -102,7 +108,11 @@ Studio 화면에 **Instagram 연결 설정** 버튼이 보이면 로컬 실행�
 
 실제 로그인은 외부에서 접속할 수 있는 HTTPS 주소에서 시작합니다. 이미 Studio용 HTTPS 주소를 운영 중이라면 그 주소를 사용하세요. 처음 테스트할 때는 Cloudflare Quick Tunnel로 로컬 Studio에 임시 주소를 연결할 수 있습니다.
 
-1. [공식 설치 안내](https://developers.cloudflare.com/tunnel/downloads/)에서 운영체제에 맞는 `cloudflared`를 설치합니다. Windows에서는 시스템에 맞는 MSI로 설치한 뒤 새 PowerShell 창을 엽니다. macOS에서 Homebrew를 사용한다면 `brew install cloudflared`로 설치할 수 있습니다.
+1. [공식 설치 안내](https://developers.cloudflare.com/tunnel/downloads/)에서 운영체제에 맞는 `cloudflared`를 설치합니다. Windows에서는 시스템에 맞는 MSI로 설치한 뒤 새 PowerShell 창을 엽니다. macOS에서 Homebrew를 사용한다면 아래 블록으로 설치합니다.
+
+   ```bash
+   brew install cloudflared
+   ```
 2. Studio 컨테이너를 켜 둔 채 새 터미널에서 아래 명령을 실행합니다.
 
 ```text
@@ -115,10 +125,34 @@ cloudflared tunnel --url http://127.0.0.1:8080
 
 Quick Tunnel을 켜 둔 동안 임시 주소는 인터넷에서 접근할 수 있습니다. 테스트 중에는 터널 터미널을 열어 두세요. 터널을 새로 시작해 주소가 바뀌면 Meta와 `.env`의 콜백을 모두 갱신해야 합니다. [Cloudflare Quick Tunnel 안내](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
-### 5. Meta 개발자 앱 등록
+### 로컬에서 Unified Login 설정 반영
+
+[Meta 앱 만들기](#3-meta-개발자-앱-만들기)와 [Unified Login 설정](#4-unified-login과-테스트-계정-설정)을 따릅니다. Meta에 등록할 때 위에서 복사한 터널 또는 Studio HTTPS 주소의 콜백을 사용합니다.
+
+macOS·Linux에서는 아래 Codespaces 가이드의 [Meta 설정 반영 블록](#5-meta-설정을-codespace에-반영하고-계정-연결)을 그대로 실행할 수 있습니다. 첫 프롬프트에 Ports 주소 대신 실제 Studio HTTPS 주소를 입력합니다. Windows PowerShell에서는 프로젝트 루트의 `.env`에서 아래 값을 바꿉니다.
+
+```dotenv
+COOKIE_SECURE=true
+INSTAGRAM_UNIFIED_APP_ID=YOUR_META_APP_ID
+INSTAGRAM_UNIFIED_CONFIG_ID=YOUR_META_CONFIGURATION_ID
+INSTAGRAM_UNIFIED_APP_SECRET=YOUR_META_APP_SECRET
+INSTAGRAM_REDIRECT_URI=https://YOUR_HTTPS_HOST/api/oauth/instagram/callback
+```
+
+설정 파일을 저장한 뒤 다음 블록으로 적용하고 [웹에서 계정 연결](#웹에서-yagi_bbi-연결-및-확인)을 진행합니다.
+
+```text
+docker compose config -q
+docker compose up --build -d
+docker compose ps
+```
+
+### 기존 Instagram Login 앱 설정
+
+새 Meta 앱은 [Unified Login 설정](#4-unified-login과-테스트-계정-설정)을 사용합니다. 아래는 대시보드에 **API setup with Instagram login** 메뉴가 남아 있는 기존 앱용 절차입니다.
 
 1. Instagram에서 `@yagi_bbi`가 **공개 프로페셔널 계정**인지 확인합니다. 크리에이터 또는 비즈니스 유형을 사용할 수 있습니다.
-2. [Meta 개발자 사이트](https://developers.facebook.com/) 오른쪽 위 **Login**에서 Facebook 계정으로 로그인합니다. 처음이면 [Meta 개발자 등록](https://developers.facebook.com/documentation/development/register)을 마칩니다. **My Apps → Create App**으로 앱을 만들고 사용 사례와 앱 유형을 고르는 화면에서는 **Other → Business**를 선택합니다. 등록을 마치자마자 **Create First App**이 보이면 그 버튼으로 시작할 수 있습니다.
+2. [Meta 개발자 사이트](https://developers.facebook.com/) 오른쪽 위 **Login**에서 Facebook 계정으로 로그인합니다. **내 앱(My Apps)**에서 기존 앱을 엽니다.
 3. 앱에서 **Instagram** 제품을 추가하고 **API setup with Instagram login**을 엽니다. **Generate access tokens** 영역의 계정 추가 기능으로 `@yagi_bbi`를 등록합니다. 초대가 표시되면 해당 계정으로 수락합니다. 앱이 사용할 토큰은 이후 Studio 로그인에서 자동으로 교환합니다.
 4. **Set up Instagram business login → Business login settings → OAuth Redirect URIs**에 4단계에서 복사한 콜백 주소를 등록합니다. 이 프로젝트의 콜백 경로는 `/api/oauth/instagram/callback`이며 끝에 슬래시가 없습니다. 저장한 주소를 다시 열어 정확히 일치하는지 확인합니다.
 5. 같은 **Instagram Login 제품 화면**의 **Instagram App ID**와 **Instagram App Secret**을 확인합니다.
@@ -126,9 +160,9 @@ Quick Tunnel을 켜 둔 동안 임시 주소는 인터넷에서 접근할 수 �
 - [Meta Instagram 앱 설정 공식 문서](https://developers.facebook.com/documentation/instagram-platform/create-an-instagram-app)
 - [Meta Instagram Business Login 공식 문서](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/business-login)
 
-### 6. 서버에 Meta 앱 정보 반영
+### 기존 Instagram Login 자격 증명 반영
 
-프로젝트 루트의 `.env`에서 아래 네 항목을 실제 값으로 바꿉니다. DB 비밀번호와 토큰 암호화 키는 2단계에서 설정한 값을 유지합니다.
+프로젝트 루트의 `.env`에서 아래 네 항목을 실제 값으로 바꿉니다. DB 비밀번호와 토큰 암호화 키는 처음에 설정한 값을 유지합니다.
 
 ```dotenv
 COOKIE_SECURE=true
@@ -137,7 +171,7 @@ INSTAGRAM_APP_SECRET=YOUR_INSTAGRAM_APP_SECRET
 INSTAGRAM_REDIRECT_URI=https://YOUR_HTTPS_HOST/api/oauth/instagram/callback
 ```
 
-앱 비밀키는 서버의 `.env`에만 입력합니다. 앱 설정을 반영하려면 다음 명령으로 백엔드와 웹 프록시 컨테이너를 다시 만듭니다.
+앱 비밀키는 서버의 `.env`에만 입력합니다. 기존 Instagram Login을 사용하려면 `INSTAGRAM_UNIFIED_APP_ID`, `INSTAGRAM_UNIFIED_APP_SECRET`, `INSTAGRAM_UNIFIED_CONFIG_ID`는 비워 둡니다. 다음 블록으로 백엔드와 웹 프록시 컨테이너를 다시 만듭니다.
 
 ```text
 docker compose config -q
@@ -145,11 +179,11 @@ docker compose up -d --force-recreate backend frontend
 docker compose ps
 ```
 
-### 7. 웹에서 @yagi_bbi 연결 및 확인
+### 웹에서 @yagi_bbi 연결 및 확인
 
 1. **Meta에 등록한 것과 같은 HTTPS 도메인**의 Studio를 엽니다. 예를 들어 콜백이 `https://내-주소/api/oauth/instagram/callback`이면 로그인 화면도 `https://내-주소/`에서 열어야 합니다.
 2. **Instagram 연결 설정 → 설정 다시 확인**을 누릅니다. **서버 설정 확인됨** 상태는 Studio 서버의 설정과 현재 접속 주소가 맞다는 뜻입니다. Meta에 실제로 등록된 주소와 권한은 다음 단계에서 확인됩니다.
-3. **Instagram으로 로그인**을 눌러 `@yagi_bbi`로 인증하고 접근을 승인합니다.
+3. **Instagram으로 로그인**을 누릅니다. Unified Login은 Meta 화면에서 포트폴리오와 `@yagi_bbi` 한 계정을 선택해 접근을 승인합니다. 기존 Instagram Login은 `@yagi_bbi`로 Instagram에 로그인해 승인합니다.
 4. Studio 대시보드에 돌아오면 `@yagi_bbi` 프로필과 팔로워 수가 표시되는지 확인합니다. 게시물·릴스 목록에서 콘텐츠 하나를 열어 인사이트를 확인합니다. 추가 계정 연결과 재연결은 **계정 설정**에서 진행합니다.
 
 ### 8. 종료, 다시 실행, 업데이트
@@ -160,7 +194,13 @@ docker compose ps
 docker compose down
 ```
 
-다시 시작할 때는 `docker compose up -d`를 실행합니다. 새 터널 주소를 쓰면 4~6단계에 따라 콜백을 갱신합니다. 최신 브랜치 코드를 적용하려면 아래 명령을 사용합니다.
+다시 시작할 때는 아래 블록을 실행합니다. 새 터널 주소는 기존 설정과 Meta 양쪽에 갱신합니다.
+
+```bash
+docker compose up -d
+```
+
+최신 브랜치 코드를 적용할 때는 아래 블록을 실행합니다.
 
 ```text
 git switch integration/sns-naver
@@ -172,13 +212,13 @@ docker compose up --build -d
 
 | 증상 | 확인할 것 |
 | --- | --- |
-| Docker 데몬에 연결할 수 없음 | Docker Desktop을 열고 기동이 끝난 뒤 `docker info`를 다시 실행합니다. |
+| Docker 데몬에 연결할 수 없음 | Docker Desktop을 열고 기동이 끝난 뒤 위의 Docker 엔진 확인 단계를 다시 실행합니다. |
 | `DATABASE_PASSWORD` 또는 `TOKEN_ENCRYPTION_KEY` 설정 오류 | 프로젝트 루트에 `.env`가 있는지 확인합니다. 암호화 키는 한 줄의 32바이트 Base64 값이어야 합니다. |
-| 8080 포트가 이미 사용 중 | `.env`의 `STUDIO_PORT`를 다른 값으로 바꾸고 `docker compose up -d`를 실행합니다. 브라우저 주소와 터널 명령에도 같은 포트를 씁니다. |
-| 사이트 또는 `/api/health`가 안 열림 | `docker compose ps`로 상태를 보고 `docker compose logs --tail=100 db backend frontend`로 로그를 확인합니다. 첫 실행 직후에는 백엔드 초기화가 끝난 뒤 다시 시도합니다. |
+| 8080 포트가 이미 사용 중 | `.env`의 `STUDIO_PORT`를 다른 값으로 바꾸고 위의 다시 시작 블록을 실행합니다. 브라우저 주소와 터널 명령에도 같은 포트를 씁니다. |
+| 사이트 또는 `/api/health`가 안 열림 | [상태와 로그 확인 블록](#6-예약-테스트-문제-확인-종료)을 실행합니다. 첫 실행 직후에는 백엔드 초기화가 끝난 뒤 다시 시도합니다. |
 | HTTPS 사이트가 안 열림 | 로컬 사이트가 먼저 열리는지 확인한 뒤 터널 프로세스와 현재 터널 URL을 확인합니다. |
 | Meta 앱 대시보드에서 페이지를 찾을 수 없다고 표시 | 화면 오른쪽 위에 **Login**이 보이면 Meta 개발자 사이트에서 먼저 로그인하세요. 처음 이용하는 계정이라면 개발자 등록을 마친 뒤 **My Apps**로 들어갑니다. |
-| 서버 설정이 준비되지 않았다고 표시 | Instagram 제품의 App ID, App Secret, HTTPS 콜백을 채웠는지 확인하고 6단계의 컨테이너 재생성 명령을 실행합니다. |
+| 서버 설정이 준비되지 않았다고 표시 | 사용 중인 로그인 방식의 App ID, App Secret, HTTPS 콜백을 확인합니다. Unified Login은 Configuration ID도 필요합니다. 설정을 입력한 뒤 해당 실행 블록을 다시 실행합니다. |
 | 콜백 주소 불일치 또는 인증 요청 만료 | Meta에 등록한 콜백과 `.env`의 값이 같은지 확인합니다. 같은 HTTPS 도메인과 같은 브라우저에서 로그인 버튼을 다시 누릅니다. |
 | Meta가 권한 또는 계정 접근을 거부 | `@yagi_bbi`의 공개 프로페셔널 상태, 앱 테스트 계정 등록 및 초대 수락, 필요한 권한의 접근 수준을 확인합니다. |
 | 게시물 일부에만 인사이트가 없음 | Meta가 해당 콘텐츠 유형과 시점에 제공하는 데이터인지 확인합니다. 지표마다 조회 가능 여부가 다릅니다. |
@@ -187,15 +227,15 @@ docker compose up --build -d
 
 ### Meta 권한과 공개 운영
 
-| Meta 권한 | 사용처 |
-| --- | --- |
-| `instagram_business_basic` | 프로페셔널 계정 인증, 프로필·팔로워 수, 미디어 목록, 장기 토큰 갱신 |
-| `instagram_business_manage_insights` | 피드·릴스 인사이트 |
-| `instagram_business_content_publishing` | 실제 발행 시 부여할 권한 |
+| 기능 | Unified Login | 기존 Instagram Login |
+| --- | --- | --- |
+| 연결과 프로필・미디어 조회 | `instagram_basic` | `instagram_business_basic` |
+| 피드·릴스 인사이트 | `instagram_manage_insights` | `instagram_business_manage_insights` |
+| 실제 발행 | `instagram_content_publish` | `instagram_business_content_publishing` |
 
 앱에 등록한 소유·관리 테스트 계정은 Meta의 Standard Access 범위에서 테스트합니다. 다른 크리에이터의 계정에 제공할 때는 필요한 권한의 Advanced Access와 App Review가 필요합니다. 외부 검수용으로 접속 가능한 환경, 권한별 사용 안내와 데모 영상, 사업자 인증, 개인정보 처리방침, Meta가 요구하는 연결 해제·데이터 삭제 절차를 준비합니다. Phase 1에서 구현된 콜백은 OAuth 로그인 콜백입니다. 외부 공개 전 Meta 연결 해제 알림과 데이터 삭제 요청 처리를 별도로 구현하고 검수해야 합니다.
 
-Graph API 버전은 `INSTAGRAM_GRAPH_VERSION`으로 설정하며 기본값은 `v25.0`입니다. 지원 버전과 지표 변경은 업그레이드 전에 공식 문서에서 확인합니다.
+Unified Login의 기본 Graph API 버전은 `INSTAGRAM_UNIFIED_GRAPH_VERSION=v27.0`이고 기존 Instagram Login은 `INSTAGRAM_GRAPH_VERSION=v25.0`입니다. 지원 버전과 지표 변경은 업그레이드 전에 공식 문서에서 확인합니다.
 
 - [Meta Instagram Login API 시작](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/get-started)
 - [Meta 미디어 인사이트](https://developers.facebook.com/documentation/instagram-platform/reference/instagram-media/insights)
@@ -209,83 +249,192 @@ Graph API 버전은 `INSTAGRAM_GRAPH_VERSION`으로 설정하며 기본값은 `v
 docker compose config -q
 ```
 
-백엔드 테스트는 로컬 HTTP 대역과 Spring MockMvc를 이용해 Meta 응답 처리, state 재사용 방지, 세션 접근 제어, 토큰 암호화, 결측 지표를 검증합니다. 테스트용 PostgreSQL과 토큰 암호화 키를 설정하고 `STUDIO_DB_TEST=true mvn test`를 실행하면 Flyway 스키마, 계정 간 격리, 연결 해제, 만료·재연결 및 토큰 갱신도 테스트합니다. 실제 Meta 앱 설정을 마친 후 위 계정 연결 절차로 별도의 실계정 검증을 진행하세요.
+백엔드 테스트는 로컬 HTTP 대역과 Spring MockMvc를 이용해 Meta 응답 처리, state 재사용 방지, 세션 접근 제어, 토큰 암호화, 결측 지표를 검증합니다. 테스트용 PostgreSQL과 토큰 암호화 키를 설정한 뒤 아래 블록을 실행하면 Flyway 스키마, 계정 간 격리, 연결 해제, 만료·재연결 및 토큰 갱신도 테스트합니다. 실제 Meta 앱 설정을 마친 후 위 계정 연결 절차로 별도의 실계정 검증을 진행하세요.
 
-Docker 없이 개발하는 경우 PostgreSQL을 별도로 띄운 후 환경에 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `TOKEN_ENCRYPTION_KEY`를 설정하고 `backend/`에서 `mvn spring-boot:run`을 실행합니다. `frontend/`에서 `npm run dev`를 실행하면 Vite가 API를 8080 포트의 백엔드로 전달합니다. OAuth를 개발 서버로 시험하는 경우 HTTPS 터널을 Vite 포트에 연결해 콜백과 화면을 같은 호스트로 제공하세요.
+```bash
+(cd backend && STUDIO_DB_TEST=true mvn test)
+```
+
+Docker 없이 개발하는 경우 PostgreSQL을 별도로 띄운 후 환경에 `DATABASE_URL`, `DATABASE_USER`, `DATABASE_PASSWORD`, `TOKEN_ENCRYPTION_KEY`를 설정합니다. 프로젝트 루트에서 첫 번째 블록을 실행하고, 별도의 터미널에서 두 번째 블록을 실행합니다.
+
+```bash
+(cd backend && mvn spring-boot:run)
+```
+
+```bash
+(cd frontend && npm run dev)
+```
+
+Vite가 API를 8080 포트의 백엔드로 전달합니다. OAuth를 개발 서버로 시험하는 경우 HTTPS 터널을 Vite 포트에 연결해 콜백과 화면을 같은 호스트로 제공하세요.
 
 ## GitHub Codespaces에서 실행하기
 
-아래 명령은 **Codespaces 터미널**에서 실행합니다. 내 PC에서는 브라우저로 접속하면 됩니다.
+처음에는 **Studio 화면 열기 → Meta 앱 연결 → 게시물과 인사이트 읽기** 순서로 진행합니다. 실제 예약 발행은 마지막에 따로 켭니다. 각 Bash 블록은 **Codespaces 터미널**에 통째로 붙여넣을 수 있습니다.
 
-### 1. Codespace 열기
+### 1. Codespace를 열고 앱 실행
 
-1. [GitHub 저장소](https://github.com/BBIYACK-0834/Instagram-AI-Studio)에서 `integration/sns-naver` 브랜치를 선택합니다.
-2. **Code → Codespaces → Create codespace on integration/sns-naver**를 선택합니다. 이미 Codespace가 있다면 터미널에서 `git fetch origin`, `git switch integration/sns-naver`, `git pull --ff-only origin integration/sns-naver` 순서로 최신 코드를 받습니다.
-3. VS Code의 **Terminal → New Terminal**을 열고 `ls compose.yaml .env.example`, `docker info`, `docker compose version`을 실행합니다. `compose.yaml`이 있는 저장소 루트에서 두 Docker 명령이 성공하면 다음 단계로 진행합니다. [GitHub Codespaces 개발 컨테이너 안내](https://docs.github.com/en/codespaces/setting-up-your-project-for-codespaces/adding-a-dev-container-configuration/introduction-to-dev-containers)
-
-### 2. 환경변수 준비 및 실행
-
-처음 한 번만 아래 명령으로 `.env`를 만듭니다. DB 비밀번호, 암호화 키, 초안 첨부에 쓰는 워커 키는 파일에 직접 기록됩니다. 기존 `.env`는 다시 사용합니다.
+1. [GitHub 저장소](https://github.com/BBIYACK-0834/Instagram-AI-Studio/tree/integration/sns-naver)에서 **Code → Codespaces → Create codespace on integration/sns-naver**를 누릅니다. 기존 Codespace가 있으면 그곳을 다시 엽니다.
+2. VS Code의 **Terminal → New Terminal**을 열고 아래 블록 전체를 한 번 붙여넣습니다. 이 블록은 브랜치를 업데이트하고, `.env`가 없을 때만 테스트용 키를 만들고, Docker Compose를 실행합니다. 기존 비밀번호와 암호화 키는 그대로 사용합니다. [GitHub Codespaces 개발 컨테이너 안내](https://docs.github.com/en/codespaces/setting-up-your-project-for-codespaces/adding-a-dev-container-configuration/introduction-to-dev-containers)
 
 ```bash
-if [ ! -f .env ]; then
-  umask 077
-  db_password="$(openssl rand -hex 24)" &&
-  token_key="$(openssl rand -base64 32)" &&
-  worker_key="$(openssl rand -hex 24)" &&
-  sed -e "s|^DATABASE_PASSWORD=$|DATABASE_PASSWORD=$db_password|" \
-      -e "s|^TOKEN_ENCRYPTION_KEY=$|TOKEN_ENCRYPTION_KEY=$token_key|" \
-      -e "s|^STUDIO_WORKER_KEY=$|STUDIO_WORKER_KEY=$worker_key|" \
-      -e 's|^COOKIE_SECURE=false$|COOKIE_SECURE=true|' \
-      .env.example > .env
-  unset db_password token_key worker_key
-fi
+(
+  set -e
+  cd "$(git rev-parse --show-toplevel)"
+  git fetch origin
+  git switch integration/sns-naver
+  git pull --ff-only origin integration/sns-naver
 
-docker compose config -q && docker compose up --build -d && docker compose ps
+  docker info --format '{{.OSType}}'
+  docker compose version
+
+  if [ ! -f .env ]; then
+    umask 077
+    studio_db_password="$(openssl rand -hex 24)"
+    studio_token_key="$(openssl rand -base64 32)"
+    studio_worker_key="$(openssl rand -hex 24)"
+    sed -e "s|^DATABASE_PASSWORD=$|DATABASE_PASSWORD=$studio_db_password|" \
+        -e "s|^TOKEN_ENCRYPTION_KEY=$|TOKEN_ENCRYPTION_KEY=$studio_token_key|" \
+        -e "s|^STUDIO_WORKER_KEY=$|STUDIO_WORKER_KEY=$studio_worker_key|" \
+        -e 's|^COOKIE_SECURE=false$|COOKIE_SECURE=true|' \
+        .env.example > .env
+  fi
+
+  docker compose config -q
+  docker compose up --build -d
+  docker compose ps
+  curl --retry 15 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8080/api/health
+  printf '\n'
+)
 ```
 
-DB가 `healthy`로 표시되고 백엔드가 준비되면 `curl -fsS http://127.0.0.1:8080/api/health`가 `{"status":"up"}`을 반환합니다. 화면과 초안을 확인하는 동안에는 `STUDIO_PUBLISH_ENABLED=false`를 사용합니다.
+끝에 `{"status":"up"}`이 출력되면 서버가 준비된 상태입니다. `STUDIO_PORT`를 바꾼 환경이라면 아래 단계에서도 그 포트를 사용합니다.
 
-### 3. 8080 포트 열기
+### 2. Studio HTTPS 주소와 콜백 주소 복사
 
-1. VS Code 하단 **Ports** 탭에서 **Add Port**를 눌러 `8080`을 추가합니다. 이미 목록에 있으면 해당 행을 사용합니다. `STUDIO_PORT`를 변경했다면 그 값을 쓰세요.
-2. **Forwarded Address**의 HTTPS 주소를 **Open in Browser**로 엽니다. 예를 들어 `https://내-코드스페이스-8080.app.github.dev` 형태입니다. 브라우저 주소 뒤에 `/api/health`를 붙여 헬스 응답도 확인합니다.
-3. 본인 브라우저에서 시험할 때 포트 공개 범위는 기본값 **Private**로 둡니다. GitHub 로그인을 요구하면 같은 브라우저에서 인증합니다. 외부 ChatGPT MCP 서버가 직접 접속해야 하는 경우에는 접근 가능한 HTTPS 주소가 필요합니다. [GitHub 포트 전달 및 공개 범위](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
+1. VS Code 아래쪽 **Ports** 탭을 엽니다. **8080** 행이 없으면 **Add Port**에서 8080을 추가합니다.
+2. **Forwarded Address**의 HTTPS 링크를 브라우저에서 엽니다. Codespaces가 브라우저에 HTTPS를 제공하고 컨테이너 안의 Studio 웹 프록시는 HTTP로 응답하므로 **Ports**의 대상 프로토콜은 **HTTP**로 둡니다.
+3. 포트 공개 범위는 본인 브라우저 테스트용 **Private**로 두고, GitHub 로그인을 요구하면 같은 브라우저에서 로그인합니다. Studio 첫 화면의 **Instagram 연결 설정**을 엽니다.
+4. 화면에서 **OAuth 콜백 주소**를 복사합니다. 콜백에 예전 주소가 표시되면 Ports의 실제 HTTPS 주소 끝에 `/api/oauth/instagram/callback`을 붙입니다. 예를 들어 Studio 주소가 `https://my-codespace-8080.app.github.dev`면 콜백은 `https://my-codespace-8080.app.github.dev/api/oauth/instagram/callback`입니다. 나중에 Meta와 Studio에 같은 주소를 등록합니다. [GitHub 포트 전달 안내](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace)
 
-Compose의 웹 프록시는 내부에서 HTTP로 응답하고 Codespaces가 브라우저에 HTTPS 주소를 제공합니다. **Ports**의 대상 서비스 프로토콜은 기본 **HTTP**를 사용합니다.
+### 3. Meta 개발자 앱 만들기
 
-### 4. @yagi_bbi 로그인 및 조회 테스트
+이미 **SNS 스튜디오** 대시보드에 **Instagram에서 메시지 및 콘텐츠 관리**가 보이면 4단계로 갑니다. 방금 만든 앱을 그대로 사용할 수 있습니다.
 
-1. HTTPS 주소에서 **Instagram 연결 설정**을 엽니다. **OAuth 콜백 주소**에 다른 환경 주소가 보이면 Codespaces 주소에 `/api/oauth/instagram/callback`을 직접 붙입니다. 이 주소를 Meta 앱의 **OAuth Redirect URIs**에 등록합니다. Meta 앱 생성과 테스트 계정 등록은 위의 [Meta 개발자 앱 등록](#5-meta-개발자-앱-등록)을 따릅니다.
-2. Codespaces의 프로젝트 루트에서 `.env`를 열고 아래 값으로 교체합니다. 예시 도메인 대신 **Ports** 탭에서 확인한 실제 웹 주소를 넣습니다.
+1. [Meta 개발자 사이트](https://developers.facebook.com/) 오른쪽 위 **Login**을 눌러 앱을 관리할 Facebook 계정으로 로그인합니다. 대시보드 직접 링크에서 페이지를 찾을 수 없다는 화면이 보이면 이 경로로 먼저 로그인합니다.
+2. 처음이면 [Meta 개발자 등록](https://developers.facebook.com/documentation/development/register)을 완료합니다. **내 앱(My Apps) → 앱 만들기(Create App)** 또는 등록 직후 보이는 **Create First App**을 선택합니다.
+3. 앱 이름은 예를 들어 **SNS 스튜디오**로 정하고, 이용 사례에서 **Instagram에서 메시지 및 콘텐츠 관리(Manage messaging & content on Instagram)**를 선택합니다.
+4. Meta가 **비즈니스 포트폴리오**를 물으면 본인이 관리하는 포트폴리오를 선택합니다. 이 화면을 건너뛰었다면 다음 단계에서 연결할 수 있습니다. [Meta Unified Login 설정 안내](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started)
 
-```dotenv
-COOKIE_SECURE=true
-INSTAGRAM_APP_ID=YOUR_INSTAGRAM_APP_ID
-INSTAGRAM_APP_SECRET=YOUR_INSTAGRAM_APP_SECRET
-INSTAGRAM_REDIRECT_URI=https://YOUR_CODESPACE-8080.app.github.dev/api/oauth/instagram/callback
+### 4. Unified Login과 테스트 계정 설정
+
+1. Meta 앱의 **대시보드 → 앱 맞춤 설정 및 요건**에서 첫 번째에 보인 **Instagram에서 메시지 및 콘텐츠 관리 맞춤 설정 이용 사례** 오른쪽 화살표를 누릅니다. 왼쪽에서는 **이용 사례 → Instagram에서 메시지 및 콘텐츠 관리 → 맞춤 설정**으로도 갈 수 있습니다.
+2. 왼쪽 **API setup with Unified login**을 엽니다. 오른쪽에 포트폴리오 선택 경고가 있으면 **+ 비즈니스 포트폴리오**를 눌러 본인이 관리하는 포트폴리오를 선택하거나 새로 만듭니다. 포트폴리오에서 `@yagi_bbi`를 보려면 그 계정을 관리할 수 있어야 합니다. Unified Login은 Facebook 페이지 연결을 요구하지 않습니다.
+3. **Configure your app → Create new configuration**에서 Instagram용 로그인 구성을 만듭니다. **Edit permissions**에서 프로필·게시물 조회용 `instagram_basic`과 성과 조회용 `instagram_manage_insights`를 확인합니다. 실제 발행까지 할 경우 `instagram_content_publish`도 포함합니다. Meta가 필수로 표시하는 권한은 유지하고, 광고 계정·권한은 작업에 필요하지 않으면 제외합니다. **Use this configuration**을 선택합니다.
+4. **Redirect URL**에 2단계에서 복사한 전체 콜백 주소를 붙여넣고 저장합니다. 구성 카드의 **Configuration ID(구성 ID)**를 적어 둡니다. 이 값은 **비즈니스용 Facebook 로그인 → 구성(Configurations)**에서도 확인할 수 있습니다.
+5. **Generate access tokens → Add account**에서 공개 프로페셔널 계정 `@yagi_bbi`를 **Instagram Tester**로 추가합니다. 초대가 뜨면 Instagram 웹에서 **설정 → 웹사이트 권한 → 앱 및 웹사이트 → 테스터 초대**로 들어가 수락합니다. Studio 연결 단계에서 서버가 토큰을 받습니다.
+6. Meta 앱의 **앱 설정 → 기본(Basic)**에서 **Meta App ID**와 **App Secret**을 확인합니다. 앞에서 기록한 **구성 ID**까지 총 세 값이 필요합니다. 처음에는 본인 테스트 계정으로 검증하고, 다른 운영자에게 제공할 때 Meta 검수를 진행합니다. [Meta Unified Login 시작 가이드](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started) · [Meta 권한 안내](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/permissions)
+
+Meta 앱에서 **API setup with Instagram login**이 실제로 보이는 기존 앱은 [기존 Instagram Login 앱 설정](#기존-instagram-login-앱-설정)을 참고하세요.
+
+### 5. Meta 설정을 Codespace에 반영하고 계정 연결
+
+아래 블록을 한 번에 붙여넣고 프롬프트에 값을 입력합니다. 첫 값은 Ports에서 복사한 **Studio 주소**이고, 나머지는 **Meta App ID**, **구성 ID**, **App Secret**입니다. 비밀키는 입력할 때 화면에 표시되지 않습니다. 명령은 HTTPS 콜백을 만들어 서버의 `.env`에 저장하고 Studio를 다시 시작합니다.
+
+```bash
+(
+  set -e
+  cd "$(git rev-parse --show-toplevel)"
+  read -r -p 'Studio HTTPS 주소: ' studio_origin
+  read -r -p 'Meta App ID: ' studio_meta_app_id
+  read -r -p 'Configuration ID: ' studio_meta_config_id
+  read -r -s -p 'Meta App Secret: ' studio_meta_secret
+  printf '\n'
+
+  STUDIO_SETUP_ORIGIN="$studio_origin" \
+  STUDIO_SETUP_APP_ID="$studio_meta_app_id" \
+  STUDIO_SETUP_CONFIG_ID="$studio_meta_config_id" \
+  STUDIO_SETUP_SECRET="$studio_meta_secret" \
+  python3 - <<'PY'
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+origin = os.environ["STUDIO_SETUP_ORIGIN"].strip().rstrip("/")
+url = urlsplit(origin)
+if (url.scheme != "https" or not url.hostname or url.username or url.password
+        or url.path or url.query or url.fragment or not url.netloc.isascii()
+        or any(character.isspace() for character in origin)):
+    raise SystemExit("Ports의 HTTPS 주소만 입력해 주세요.")
+
+app_id = os.environ["STUDIO_SETUP_APP_ID"].strip()
+config_id = os.environ["STUDIO_SETUP_CONFIG_ID"].strip()
+secret = os.environ["STUDIO_SETUP_SECRET"].strip()
+if not all(value.isascii() and value.isdigit() for value in (app_id, config_id)):
+    raise SystemExit("Meta 앱 ID와 구성 ID를 숫자로 입력해 주세요.")
+if not secret or not secret.isascii() or not secret.isalnum():
+    raise SystemExit("Meta 앱 비밀키를 공백 없이 입력해 주세요.")
+
+settings = {
+    "COOKIE_SECURE": "true",
+    "INSTAGRAM_REDIRECT_URI": origin + "/api/oauth/instagram/callback",
+    "INSTAGRAM_UNIFIED_APP_ID": app_id,
+    "INSTAGRAM_UNIFIED_APP_SECRET": secret,
+    "INSTAGRAM_UNIFIED_CONFIG_ID": config_id,
+}
+path = Path(".env")
+if not path.is_file():
+    raise SystemExit("먼저 Studio 실행 가이드의 .env 생성 단계를 완료해 주세요.")
+lines = path.read_text().splitlines()
+lines = [line for line in lines if line.partition("=")[0].strip() not in settings]
+lines.extend(f"{key}={value}" for key, value in settings.items())
+path.write_text("\n".join(lines) + "\n")
+print("Meta에 등록할 OAuth 콜백:", settings["INSTAGRAM_REDIRECT_URI"])
+PY
+  unset studio_meta_secret
+  docker compose config -q
+  docker compose up --build -d
+  docker compose ps
+)
 ```
 
-3. `docker compose up -d --force-recreate backend frontend`를 실행합니다. 같은 HTTPS 주소를 새로고침하고 **Instagram으로 로그인**을 눌러 `@yagi_bbi` 연결, 게시물·릴스 목록, 인사이트 조회를 확인합니다.
-4. 새 Codespace를 만들거나 전달 포트가 바뀌면 콜백 주소도 바뀔 수 있습니다. Meta 설정과 `.env`를 같은 새 주소로 갱신하고 백엔드를 다시 시작하세요.
+1. 출력된 콜백 주소가 Meta의 **Redirect URL**과 일치하는지 확인합니다.
+2. 같은 Codespaces HTTPS 주소에서 Studio를 열고 **Instagram 연결 설정 → 설정 다시 확인 → Instagram으로 로그인** 순서로 진행합니다.
+3. Meta 로그인 화면에서 포트폴리오를 고르고 **`@yagi_bbi` 한 계정**을 선택해 공유를 승인합니다. Studio가 열리면 **인스타그램 → 게시물·성과**에서 목록과 인사이트를 확인합니다.
+4. 계정이 Meta 화면에 안 나오면 프로페셔널 계정 유형, 포트폴리오에 대한 접근 권한, 테스터 초대 수락 상태를 확인합니다. 새 Codespace나 다른 포트를 사용할 때는 Meta의 콜백을 갱신하고 이 블록을 다시 실행합니다. [Meta 비즈니스 온보딩 안내](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/business-onboarding)
 
-### 5. 예약 발행 테스트와 종료
+### 6. 예약 테스트, 문제 확인, 종료
 
-- **초안 확인**은 발행을 끈 채 **인스타그램 → AI 스튜디오 → 초안함**에서 Work의 이미지 한 장과 캡션을 첨부해 검증할 수 있습니다.
-- **실제 게시 테스트**에는 [자동 발행 설정 후 예약하기](#자동-발행-설정-후-예약하기)의 Meta 발행 권한과 GCS 설정이 필요합니다. `STUDIO_GCS_KEY_FILE`은 Codespaces 안에 둔 JSON 키 파일의 절대 경로로 지정하고, 저장소에는 추가하지 않습니다. 설정한 뒤 `docker compose -f compose.yaml -f compose.gcs.yaml up --build -d`로 시작하고 `@yagi_bbi`를 재연결합니다. 운영자가 승인한 테스트 게시물 한 건을 가까운 미래에 예약한 뒤 실행 기록과 Instagram에서 결과를 확인합니다.
-- **다시 열기**는 기존 Codespace에서 `docker compose up -d`로 실행합니다. GCS를 사용 중이면 시작할 때도 같은 Compose 조합을 사용합니다. **종료**할 때는 `docker compose stop`을 실행하고 GitHub Codespaces 메뉴에서 해당 Codespace를 중지합니다.
+- **게시 없이 먼저 시험하려면** `STUDIO_PUBLISH_ENABLED=false` 상태에서 **인스타그램 → AI 스튜디오 → 초안함**에 이미지 한 장과 캡션을 첨부합니다.
+- **실제 예약 게시 테스트**는 아래 [자동 발행 설정 후 예약하기](#자동-발행-설정-후-예약하기)에서 Meta 발행 권한과 GCS를 설정한 뒤 진행합니다. Codespaces에 둔 GCS 자격 증명 파일의 절대 경로를 사용합니다. 설정 후 가까운 미래 시각으로 게시물 한 건을 승인하고 실행 기록과 Instagram에서 결과를 확인하세요.
+- **화면이 열리지 않으면** 아래 상태와 로그를 확인합니다. 내부 헬스 응답이 정상이면 **Ports**에서 웹 포트와 전달 주소를 확인하세요. [GitHub 포트 전달 문제 해결](https://docs.github.com/en/codespaces/troubleshooting/troubleshooting-port-forwarding-for-github-codespaces)
+
+```bash
+docker compose ps
+curl -fsS http://127.0.0.1:8080/api/health
+docker compose logs --tail=100 db backend frontend
+```
+
+테스트를 마치면 아래 명령을 실행하고 GitHub의 **Codespaces → Stop codespace**를 선택합니다.
+
+```bash
+docker compose stop
+```
+
+같은 Codespace에서 다시 시작하는 기본 명령입니다. GCS를 설정했다면 대신 [자동 발행 설정](#자동-발행-설정-후-예약하기)의 두 Compose 파일을 함께 쓰는 블록을 사용합니다.
+
+```bash
+docker compose up -d
+```
 
 Codespace가 멈춘 동안에는 Studio가 예약 작업을 실행할 수 없습니다. GitHub 기본 유휴 제한은 30분이고, 한 번의 실행은 최대 12시간입니다. 매일 무인 발행을 운영할 때는 아래 [GCP 단일 서버 실행](#gcp-단일-서버-실행)처럼 항상 실행되는 환경을 사용합니다. [GitHub Codespaces 실행 및 종료 안내](https://docs.github.com/en/codespaces/about-codespaces/understanding-the-codespace-lifecycle)
-
-**화면이 열리지 않으면** Codespaces 터미널에서 `docker compose ps`와 `curl -fsS http://127.0.0.1:8080/api/health`를 확인합니다. 내부 응답이 정상이면 **Ports** 탭의 대상 포트와 전달 주소를 확인하세요. 내부 응답도 실패하면 `docker compose logs --tail=100 db backend frontend`로 컨테이너 상태를 확인합니다. [GitHub 포트 전달 문제 해결](https://docs.github.com/en/codespaces/troubleshooting/troubleshooting-port-forwarding-for-github-codespaces)
 
 ## Phase 1 기능
 
 | 기능 | 구현 범위 |
 | --- | --- |
-| Instagram 로그인 | Instagram Login OAuth, 서버 측 단기·장기 토큰 교환, 일회용 세션 기반 state, 로그인 후 세션 ID 교체 |
+| Instagram 로그인 | Unified Login과 기존 Instagram Login OAuth, 서버 측 토큰 교환, 일회용 세션 기반 state, 로그인 후 세션 ID 교체 |
 | 계정 관리 | 대표 계정으로 Studio 로그인, 추가 계정 연결 및 선택, 연결 상태·만료 표시, 재연결, Studio 연결 해제 |
-| 토큰 | AES-256-GCM 암호화 저장, 1시간마다 만료 7일 이내 토큰 갱신 시도, 무효·만료 시 재연결 안내 |
+| 토큰 | AES-256-GCM 암호화 저장. 기존 Instagram Login 토큰은 1시간마다 만료 7일 이내 갱신 시도. Unified Login은 Meta가 반환한 만료 정보를 사용하며, 만료되면 재연결 안내 |
 | 내 콘텐츠 | 프로필과 팔로워·팔로잉·게시물 수, 게시물과 릴스 필터, API 커서를 이용한 추가 로딩, 영상 미리보기 |
 | 게시물 인사이트 | 피드와 릴스 유형에 따라 Meta에서 조회수·도달·좋아요·댓글·공유·저장 등을 조회. 별도 항목은 Meta의 해당 유형 지원 여부에 따라 조회 |
 | AI 서버 | FastAPI 서비스 및 헬스 엔드포인트 |
@@ -304,7 +453,7 @@ Studio 연결 해제 시 선택한 계정의 로컬 연결과 저장 토큰을 �
 
 ### 설치와 계정 연결
 
-1. 앱을 최신 브랜치에서 `docker compose up --build -d`로 다시 시작합니다. 기존 Instagram 로그인으로 플랫폼에 로그인하면 네이버 블로그 탭을 열 수 있습니다.
+1. [Studio 실행 블록](#3-studio-로컬-실행)으로 앱을 다시 시작합니다. Instagram 계정을 연결하면 네이버 블로그 탭을 열 수 있습니다.
 2. 본인 PC에 Python 3.10 이상을 설치합니다. 프로젝트 폴더의 PowerShell에서 다음을 실행합니다. macOS와 Linux에서는 `py` 대신 `python3`를 사용합니다.
 
 ```powershell
@@ -349,7 +498,11 @@ python3 tools/naver-runner/runner.py run --authorized
 py tools/naver-runner/test_runner.py -v
 ```
 
-이 테스트는 로컬의 테스트 편집기에서 제목·본문 입력, 날짜·시각 선택, 예약 결과 확인, 다른 블로그와 날짜 선택 실패 시 중단을 검증합니다. 실제 계정과 스마트에디터의 화면 구성은 별도로 확인해야 합니다. PostgreSQL 연동 테스트는 `STUDIO_DB_TEST=true`를 설정하고 백엔드 폴더에서 `mvn -Dtest=NaverBlogPostgresTest test`로 실행합니다.
+이 테스트는 로컬의 테스트 편집기에서 제목·본문 입력, 날짜·시각 선택, 예약 결과 확인, 다른 블로그와 날짜 선택 실패 시 중단을 검증합니다. 실제 계정과 스마트에디터의 화면 구성은 별도로 확인해야 합니다. PostgreSQL 연동 테스트는 프로젝트 루트에서 아래 블록으로 실행합니다.
+
+```bash
+(cd backend && STUDIO_DB_TEST=true mvn -Dtest=NaverBlogPostgresTest test)
+```
 
 ## ChatGPT Work에서 게시물과 성과 보기
 
@@ -357,7 +510,7 @@ py tools/naver-runner/test_runner.py -v
 
 ### 맞춤 MCP를 연결할 수 있는 경우
 
-1. 이 버전으로 배포하고 Studio에서 `@yagi_bbi`를 연결합니다. 아래 Work 연결 절차와 같은 `STUDIO_WORKER_KEY`가 백엔드와 Python 워커에 필요합니다. Compose로 운영 중이면 `docker compose up --build -d`를 실행합니다. 백엔드가 DB 마이그레이션을 적용합니다.
+1. 이 버전으로 배포하고 Studio에서 `@yagi_bbi`를 연결합니다. 아래 Work 연결 절차와 같은 `STUDIO_WORKER_KEY`가 백엔드와 Python 워커에 필요합니다. Compose로 운영 중이면 [Studio 실행 블록](#3-studio-로컬-실행)을 다시 실행합니다. 백엔드가 DB 마이그레이션을 적용합니다.
 2. Work의 플러그인으로 기존 Studio HTTPS 주소의 `/mcp`를 연결합니다. 이미 연결했다면 도구 목록을 새로고침하고 `list_studio_instagram_media`와 `get_studio_instagram_insights`가 나타나는지 확인합니다.
 3. Studio에서 대상 계정을 선택하고 **AI 스튜디오 → 성과·피드백 → Work 조회 코드 발급**을 누릅니다. 코드는 계정 하나에만 적용되고 30분 동안 유효합니다. 다시 발급하거나 **조회 코드 해제**를 누르면 기존 코드가 무효가 됩니다. 코드는 본인의 Work 채팅에서 사용합니다.
 4. 플러그인을 선택한 뒤 “이 조회 코드로 @yagi_bbi의 최근 릴스 5개 미리보기 링크를 보여줘”처럼 요청합니다. 다음에는 “두 번째 릴스의 현재 조회수·도달·저장·공유와 24시간 성과를 보여줘”처럼 이어서 물을 수 있습니다.
@@ -376,8 +529,8 @@ ChatGPT Work에서 삐야기 이미지를 만들고 캡션을 확정합니다. �
 
 ### 설정 및 첫 테스트
 
-1. 사이트 실행 가이드 1~7단계를 따라 Studio를 실행하고 `@yagi_bbi`를 연결합니다. `.env`에 충분히 긴 임의의 `STUDIO_WORKER_KEY`를 넣습니다. macOS/Linux에서는 `openssl rand -hex 24`, Windows에서는 2단계의 24바이트 난수 생성 예시를 사용합니다. 같은 값이 Compose의 백엔드와 워커에 전달됩니다. 키는 서버에서 관리합니다.
-2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 `docker compose up --build -d`를 실행합니다. GCS 자격 증명은 초안 저장과 미리보기에 필요하지 않습니다.
+1. [Codespaces](#github-codespaces에서-실행하기)나 [로컬 PC](#사이트-실행-가이드)에서 Studio를 실행하고 `@yagi_bbi`를 연결합니다. Codespaces의 첫 실행 블록은 `.env`를 처음 만들 때 `STUDIO_WORKER_KEY`도 생성합니다. 해당 값이 비어 있으면 [환경변수 생성 블록](#2-로컬-환경변수-만들기)의 24바이트 난수 예시로 채웁니다. 같은 값이 Compose의 백엔드와 워커에 전달됩니다. 키는 서버에서 관리합니다.
+2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 [Studio 실행 블록](#3-studio-로컬-실행)을 실행합니다. GCS 자격 증명은 초안 저장과 미리보기에 필요하지 않습니다.
 3. 맞춤 MCP 쓰기를 사용할 수 있는 ChatGPT 워크스페이스에서는 **Plugins → Add custom MCP server**에서 기존 Studio의 공개 HTTPS 주소 뒤에 `/mcp`를 붙여 연결합니다. 이 서버의 도구 검색은 인증 없이 열려 있으며, 실제 저장에는 Studio가 발급하는 일회용 코드가 필요합니다. Studio 호스팅 주소를 공개 HTTPS로 운영하거나 해당 워크스페이스에서 지원되는 Secure MCP Tunnel을 사용합니다. OpenAI 공식 안내 기준 맞춤 MCP 서버의 쓰기 기능은 Business 및 Enterprise/Edu에서 제공되므로 Plus에서는 아래 직접 파일 선택 경로를 사용하세요. [맞춤 MCP 서버 연결 안내](https://help.openai.com/ko-kr/articles/12584461) · [MCP 연결 테스트 안내](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 4. Studio에서 계정 선택이 `@yagi_bbi`인지 확인하고 **Work 전송 코드 발급**을 누릅니다. 코드는 10분 동안 유효하며 초안 한 건에만 쓸 수 있습니다. 새 코드를 만들면 이전 코드는 무효가 됩니다.
 5. Work에서 해당 플러그인을 선택하고, 생성 파일이 자동으로 연결되지 않으면 **이미지 한 장을 파일로 직접 선택하거나 첨부**합니다. 그 파일과 최종 캡션을 함께 보내도록 요청하고 Studio의 일회용 코드를 사용합니다. `save_studio_image_draft` 결과에 초안 ID가 돌아옵니다. 파일을 찾을 수 없으면 만료된 링크를 복사하는 대신 Work에서 완성본을 다시 선택합니다.
@@ -406,7 +559,7 @@ ChatGPT 예약 작업은 매일 주제·대본·캡션 초안을 준비하거나
 
 ### 자동 발행 설정 후 예약하기
 
-1. Meta 앱에서 `instagram_business_content_publishing`을 준비합니다. Google Cloud Storage 비공개 버킷과 대상 객체를 업로드·읽을 수 있는 발행용 서비스 계정을 준비합니다. 서버의 `.env`에 `STUDIO_GCS_BUCKET`과 서비스 계정 JSON 파일의 절대 경로 `STUDIO_GCS_KEY_FILE`을 넣습니다. Compose의 AI 워커가 읽을 수 있도록 파일 권한을 설정합니다.
+1. Unified Login 구성에 `instagram_content_publish`를 포함합니다. 기존 Instagram Login 앱에서는 `instagram_business_content_publishing`을 준비합니다. Google Cloud Storage 비공개 버킷과 대상 객체를 업로드·읽을 수 있는 발행용 서비스 계정을 준비합니다. 서버의 `.env`에 `STUDIO_GCS_BUCKET`과 서비스 계정 JSON 파일의 절대 경로 `STUDIO_GCS_KEY_FILE`을 넣습니다. Compose의 AI 워커가 읽을 수 있도록 파일 권한을 설정합니다.
 2. `.env`에 `STUDIO_PUBLISH_ENABLED=true`를 넣고 아래 명령으로 반영합니다. 이후에도 이 Compose 조합으로 시작과 업데이트를 실행합니다.
 
 ```bash
@@ -414,7 +567,7 @@ docker compose -f compose.yaml -f compose.gcs.yaml config -q
 docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
 ```
 
-3. Studio에서 `@yagi_bbi`를 **다시 연결**하고 Meta에서 발행 권한을 승인합니다. 설정을 Docker에 반영한 다음 재연결해야 새 권한이 OAuth 요청에 포함됩니다.
+3. Studio에서 `@yagi_bbi`를 **다시 연결**하고 Meta에서 발행 권한을 승인합니다. Unified Login은 발행 권한을 포함한 구성 ID를 사용해 재연결합니다. 기존 Instagram Login은 Docker에 설정을 반영한 뒤 재연결하면 OAuth 요청에 발행 권한이 포함됩니다.
 4. **초안함 → 열기**에서 캡션과 이미지 미리보기를 확인한 뒤 예약 일시를 선택하고 **최종 승인 및 예약**을 누릅니다. 시각은 브라우저의 기기 시간으로 입력하고 Studio가 절대 시각으로 저장합니다.
 5. **게시 일정**과 **실행 기록**에서 예약 및 발행 상태를 확인합니다. 예약 시간이 되면 Studio가 발행 요청을 처리하고 Meta에서 미디어를 다시 조회해 성공을 기록합니다. 서버가 꺼져 있거나 Meta 처리에 시간이 걸리면 예약 시각보다 늦어질 수 있습니다. 결과가 불확실하면 자동으로 재발행하지 않고 확인 대기로 기록합니다. 예약을 멈추려면 **게시 설정 → 예약 게시 일시 중지**를 누릅니다.
 
@@ -423,7 +576,13 @@ docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
 
 ### 테스트 실행
 
-백엔드의 `WorkDraftPostgresTest`는 테스트 PostgreSQL 환경과 `STUDIO_WORK_TEST_IMAGE`(로컬 이미지 절대 경로)가 있을 때 실행합니다. Python 워커 의존성을 설치하고 백엔드 폴더에서 `STUDIO_DB_TEST=true mvn -Dtest=WorkDraftPostgresTest test`를 실행합니다. 테스트는 MCP 도구 검색·전송, 실제 DB 저장, 원본 캡션, 사용자 인증 기반 미리보기, 업로드 전용 코드의 게시 거부, 이전 카드·중복 승인 차단, 게시 대기열 등록을 확인합니다. 로컬 테스트에서는 ChatGPT 첨부 서버의 다운로드 응답과 Instagram 인증을 테스트 입력으로 대체하며 실제 Meta 게시 요청을 보내지 않습니다.
+백엔드의 `WorkDraftPostgresTest`는 테스트 PostgreSQL 환경과 `STUDIO_WORK_TEST_IMAGE`(로컬 이미지 절대 경로)가 있을 때 실행합니다. Python 워커 의존성을 설치한 뒤 프로젝트 루트에서 다음을 실행합니다.
+
+```bash
+(cd backend && STUDIO_DB_TEST=true mvn -Dtest=WorkDraftPostgresTest test)
+```
+
+테스트는 MCP 도구 검색·전송, 실제 DB 저장, 원본 캡션, 사용자 인증 기반 미리보기, 업로드 전용 코드의 게시 거부, 이전 카드·중복 승인 차단, 게시 대기열 등록을 확인합니다. 로컬 테스트에서는 ChatGPT 첨부 서버의 다운로드 응답과 Instagram 인증을 테스트 입력으로 대체하며 실제 Meta 게시 요청을 보내지 않습니다.
 
 ### 성과 수집 및 다음 콘텐츠 피드백
 

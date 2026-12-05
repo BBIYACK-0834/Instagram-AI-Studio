@@ -17,22 +17,20 @@ class InstagramData {
     private static final List<String> FEED = List.of("follows", "profile_visits");
     private static final List<String> REEL = List.of("ig_reels_avg_watch_time");
     private final Accounts accounts;
-    private final InstagramClient instagram;
 
-    InstagramData(Accounts accounts, InstagramClient instagram) {
+    InstagramData(Accounts accounts) {
         this.accounts = accounts;
-        this.instagram = instagram;
     }
 
     JsonNode profile(UUID owner, String account) {
-        return accounts.withAccount(owner, account, instagram::profile);
+        return accounts.profile(owner, account);
     }
 
     MediaPage media(UUID owner, String account, String after) {
         if (after != null && (after.isBlank() || after.length() > 2048)) {
             throw new StudioError(HttpStatus.BAD_REQUEST, "invalid_cursor");
         }
-        return accounts.withAccount(owner, account, token -> {
+        return accounts.withAccount(owner, account, (instagram, token) -> {
             JsonNode response = instagram.media(account, token, after);
             JsonNode items = response.path("data");
             if (!items.isArray()) {
@@ -50,7 +48,7 @@ class InstagramData {
     }
 
     Map<String, Metric> insights(UUID owner, String account, String mediaId) {
-        return accounts.withAccount(owner, account, token -> {
+        return accounts.withAccount(owner, account, (instagram, token) -> {
             JsonNode media = instagram.mediaDetail(mediaId, token);
             JsonNode creator = media.path("owner");
             if (!account.equals(creator.path("id").asText(creator.asText()))) {
@@ -107,7 +105,7 @@ class InstagramData {
     }
 
     Map<String, Long> audience(UUID owner, String account) {
-        return accounts.withAccount(owner, account, token -> {
+        return accounts.withAccount(owner, account, (instagram, token) -> {
             Map<String, Long> buckets = new java.util.TreeMap<>();
             JsonNode response = instagram.audience(account, token);
             for (JsonNode metric : response.path("data")) {

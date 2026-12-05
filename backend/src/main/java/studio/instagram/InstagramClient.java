@@ -61,6 +61,10 @@ class InstagramClient {
     }
 
     String publicCallbackUrl() {
+        return callbackUrl(redirectUri);
+    }
+
+    static String callbackUrl(String redirectUri) {
         try {
             URI uri = URI.create(redirectUri);
             boolean valid = "https".equals(uri.getScheme()) && uri.getHost() != null
@@ -100,6 +104,12 @@ class InstagramClient {
     JsonNode profile(String token) {
         return graph("me", Map.of("fields",
                 "user_id,username,name,profile_picture_url,followers_count,follows_count,media_count"), token);
+    }
+
+    JsonNode profile(String account, String token) {
+        requireId(account);
+        return graph(account, Map.of("fields",
+                "id,username,name,profile_picture_url,followers_count,follows_count,media_count"), token);
     }
 
     JsonNode media(String instagramId, String token, String after) {
@@ -168,7 +178,7 @@ class InstagramClient {
                 .POST(HttpRequest.BodyPublishers.ofString(query(params))));
     }
 
-    private JsonNode graph(String path, Map<String, String> params, String token) {
+    JsonNode graph(String path, Map<String, String> params, String token) {
         return get(graph.resolve("/" + version + "/" + path), params, token);
     }
 
@@ -236,7 +246,7 @@ class InstagramClient {
         return new Token(required(response, "access_token"), seconds);
     }
 
-    private static URI withQuery(URI uri, Map<String, String> params) {
+    static URI withQuery(URI uri, Map<String, String> params) {
         return URI.create(uri + "?" + query(params));
     }
 
