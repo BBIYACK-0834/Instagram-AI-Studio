@@ -118,7 +118,7 @@ Quick Tunnel을 켜 둔 동안 임시 주소는 인터넷에서 접근할 수 �
 ### 5. Meta 개발자 앱 등록
 
 1. Instagram에서 `@yagi_bbi`가 **공개 프로페셔널 계정**인지 확인합니다. 크리에이터 또는 비즈니스 유형을 사용할 수 있습니다.
-2. [Meta App Dashboard](https://developers.facebook.com/apps/)에 로그인하고 **Create App**으로 앱을 만듭니다. 사용 사례와 앱 유형을 고르는 화면에서는 공식 앱 설정 절차에 따라 **Other → Business**를 선택합니다.
+2. [Meta 개발자 사이트](https://developers.facebook.com/) 오른쪽 위 **Login**에서 Facebook 계정으로 로그인합니다. 처음이면 [Meta 개발자 등록](https://developers.facebook.com/documentation/development/register)을 마칩니다. **My Apps → Create App**으로 앱을 만들고 사용 사례와 앱 유형을 고르는 화면에서는 **Other → Business**를 선택합니다. 등록을 마치자마자 **Create First App**이 보이면 그 버튼으로 시작할 수 있습니다.
 3. 앱에서 **Instagram** 제품을 추가하고 **API setup with Instagram login**을 엽니다. **Generate access tokens** 영역의 계정 추가 기능으로 `@yagi_bbi`를 등록합니다. 초대가 표시되면 해당 계정으로 수락합니다. 앱이 사용할 토큰은 이후 Studio 로그인에서 자동으로 교환합니다.
 4. **Set up Instagram business login → Business login settings → OAuth Redirect URIs**에 4단계에서 복사한 콜백 주소를 등록합니다. 이 프로젝트의 콜백 경로는 `/api/oauth/instagram/callback`이며 끝에 슬래시가 없습니다. 저장한 주소를 다시 열어 정확히 일치하는지 확인합니다.
 5. 같은 **Instagram Login 제품 화면**의 **Instagram App ID**와 **Instagram App Secret**을 확인합니다.
@@ -177,6 +177,7 @@ docker compose up --build -d
 | 8080 포트가 이미 사용 중 | `.env`의 `STUDIO_PORT`를 다른 값으로 바꾸고 `docker compose up -d`를 실행합니다. 브라우저 주소와 터널 명령에도 같은 포트를 씁니다. |
 | 사이트 또는 `/api/health`가 안 열림 | `docker compose ps`로 상태를 보고 `docker compose logs --tail=100 db backend frontend`로 로그를 확인합니다. 첫 실행 직후에는 백엔드 초기화가 끝난 뒤 다시 시도합니다. |
 | HTTPS 사이트가 안 열림 | 로컬 사이트가 먼저 열리는지 확인한 뒤 터널 프로세스와 현재 터널 URL을 확인합니다. |
+| Meta 앱 대시보드에서 페이지를 찾을 수 없다고 표시 | 화면 오른쪽 위에 **Login**이 보이면 Meta 개발자 사이트에서 먼저 로그인하세요. 처음 이용하는 계정이라면 개발자 등록을 마친 뒤 **My Apps**로 들어갑니다. |
 | 서버 설정이 준비되지 않았다고 표시 | Instagram 제품의 App ID, App Secret, HTTPS 콜백을 채웠는지 확인하고 6단계의 컨테이너 재생성 명령을 실행합니다. |
 | 콜백 주소 불일치 또는 인증 요청 만료 | Meta에 등록한 콜백과 `.env`의 값이 같은지 확인합니다. 같은 HTTPS 도메인과 같은 브라우저에서 로그인 버튼을 다시 누릅니다. |
 | Meta가 권한 또는 계정 접근을 거부 | `@yagi_bbi`의 공개 프로페셔널 상태, 앱 테스트 계정 등록 및 초대 수락, 필요한 권한의 접근 수준을 확인합니다. |

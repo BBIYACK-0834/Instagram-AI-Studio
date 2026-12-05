@@ -54,8 +54,9 @@ export function InstagramSetup({ session, status, busy, close, check, connect }:
         <span className="step-number" aria-hidden="true">1</span>
         <div className="step-body">
           <h2>Meta 앱 생성 및 테스트 계정 추가</h2>
+          <p>Meta 개발자 사이트 오른쪽 위에서 Facebook 계정으로 로그인하세요. 처음 방문했다면 개발자 등록을 마친 뒤 <strong>My Apps → Create App</strong>을 선택하세요.</p>
+          <a className="button subtle setup-link" href="https://developers.facebook.com/" target="_blank" rel="noreferrer">Meta 개발자 사이트 열기 <ExternalLink size={15} /></a>
           <p>Meta 앱에서 <strong>Instagram → API setup with Instagram login</strong>을 열고 공개 프로페셔널 계정을 테스트 계정으로 추가하세요. 첫 테스트에는 <strong>@yagi_bbi</strong>를 사용합니다. 초대가 표시되면 Instagram에서 수락하세요.</p>
-          <a className="button subtle setup-link" href="https://developers.facebook.com/apps/" target="_blank" rel="noreferrer">Meta 앱 대시보드 열기 <ExternalLink size={15} /></a>
         </div>
       </li>
       <li className="panel setup-step">
@@ -69,7 +70,7 @@ export function InstagramSetup({ session, status, busy, close, check, connect }:
           </div> : <p className="setup-hint">HTTPS 주소로 Studio를 먼저 열어 주세요. 로컬 실행 중이면 HTTPS 테스트 터널을 사용하세요.</p>}
           <span className={copyStatus ? 'copy-status' : 'visually-hidden'} role="status">{copyStatus}</span>
           <p>Studio 운영자는 서버의 <code>.env</code>에 <code>INSTAGRAM_APP_ID</code>, <code>INSTAGRAM_APP_SECRET</code>, <code>INSTAGRAM_REDIRECT_URI</code>를 넣고, <code>COOKIE_SECURE=true</code>로 설정한 뒤 서비스를 다시 시작합니다.</p>
-          <a className="setup-link" href="https://github.com/BBIYACK-0834/Instagram-AI-Studio/blob/integration/work-approval/README.md" target="_blank" rel="noreferrer">서버 설정 방법 <ExternalLink size={14} /></a>
+          <a className="setup-link" href="https://github.com/BBIYACK-0834/Instagram-AI-Studio/blob/integration/sns-naver/README.md" target="_blank" rel="noreferrer">서버 설정 방법 <ExternalLink size={14} /></a>
           <div className="setup-check">
             <p role="status" className={ready ? 'setup-ready' : undefined}>
               {ready ? <Check size={16} /> : <CircleAlert size={16} />}
