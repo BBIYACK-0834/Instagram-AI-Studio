@@ -16,14 +16,16 @@ class ContentStudioController {
     private final InstagramData data;
     private final WorkDrafts drafts;
     private final WorkInsights insights;
+    private final WorkMediaLinks links;
 
     ContentStudioController(ContentStudio studio, ContentWorkerClient worker,
-                            InstagramData data, WorkDrafts drafts, WorkInsights insights) {
+                            InstagramData data, WorkDrafts drafts, WorkInsights insights, WorkMediaLinks links) {
         this.studio = studio;
         this.worker = worker;
         this.data = data;
         this.drafts = drafts;
         this.insights = insights;
+        this.links = links;
     }
 
     @GetMapping("/settings")
@@ -122,11 +124,20 @@ class ContentStudioController {
         }
     }
 
+    @PostMapping(value = "/runs/{id}/download-links", headers = "X-Studio-Request=1")
+    List<WorkMediaLinks.Link> downloadLinks(HttpServletRequest request, @PathVariable String account, @PathVariable UUID id) {
+        var run = studio.run(StudioController.requireUser(request), account, id);
+        if (!"WORK".equals(run.get("source"))) throw new StudioError(HttpStatus.NOT_FOUND, "asset_not_found");
+        var result = new ArrayList<WorkMediaLinks.Link>();
+        for (JsonNode asset : (JsonNode) run.get("assets")) result.add(links.issue(id, asset.asText()));
+        return result;
+    }
+
     @GetMapping("/runs/{id}/assets/{file}")
     ResponseEntity<StreamingResponseBody> asset(HttpServletRequest request, @PathVariable String account,
             @PathVariable UUID id, @PathVariable String file, @RequestHeader(value = "Range", required=false) String range) {
         studio.verifyAsset(StudioController.requireUser(request), account, id, file);
-        byte[] importedImage = drafts.image(id);
+        byte[] importedImage = drafts.image(id, file);
         if (importedImage != null) {
             return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG).contentLength(importedImage.length)
                     .body(output -> output.write(importedImage));

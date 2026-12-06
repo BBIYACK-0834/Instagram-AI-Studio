@@ -7,7 +7,9 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -16,6 +18,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 class WorkDrafts {
+    static final int MAX_IMAGES = 10;
+    private static final int MAX_TOTAL_UPLOAD_BYTES = 40 * 1024 * 1024;
     private static final int MAX_DIRECT_UPLOAD_BYTES = 20 * 1024 * 1024;
     static final int MAX_DIRECT_UPLOAD_BASE64_LENGTH = ((MAX_DIRECT_UPLOAD_BYTES + 2) / 3) * 4;
     private final ContentStudio studio;
@@ -69,17 +73,37 @@ class WorkDrafts {
 
     UUID saveSelected(UUID owner, String account, JsonNode body, ContentWorkerClient worker) {
         studio.settings(owner, account);
-        String selected = body.path("image").asText();
-        if (selected.isEmpty()) throw ContentStudio.bad("invalid_work_image");
-        if (selected.length() > MAX_DIRECT_UPLOAD_BASE64_LENGTH) throw ContentStudio.bad("work_image_too_large");
-        String normalized = worker.normalizeDraftImage(selected);
+        var selected = imageInputs(body, "images", "image");
+        int totalBytes = 0;
+        for (JsonNode item : selected) {
+            String encoded = item.textValue();
+            if (encoded.length() > MAX_DIRECT_UPLOAD_BASE64_LENGTH) throw ContentStudio.bad("work_image_too_large");
+            int padding = encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0;
+            int bytes = encoded.length() * 3 / 4 - padding;
+            if (bytes > MAX_DIRECT_UPLOAD_BYTES) throw ContentStudio.bad("work_image_too_large");
+            totalBytes += bytes;
+            if (totalBytes > MAX_TOTAL_UPLOAD_BYTES) throw ContentStudio.bad("work_images_total_too_large");
+        }
         var fields = studio.json.createObjectNode().put("caption", body.path("caption").asText(""))
-                .put("title", body.path("title").asText("")).put("jpeg", normalized);
+                .put("title", body.path("title").asText(""));
+        var normalized = fields.putArray("jpegs");
+        selected.forEach(item -> normalized.add(worker.normalizeDraftImage(item.textValue())));
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.settings(owner, account);
             return insert(new Target(owner, account), fields);
         });
+    }
+
+    private JsonNode imageInputs(JsonNode body, String multiple, String single) {
+        JsonNode inputs = body.has(multiple) ? body.get(multiple) : studio.json.createArrayNode().add(body.path(single));
+        if (!inputs.isArray() || inputs.isEmpty() || inputs.size() > MAX_IMAGES) {
+            throw ContentStudio.bad("invalid_work_image_count");
+        }
+        for (JsonNode input : inputs) {
+            if (!input.isTextual() || input.textValue().isEmpty()) throw ContentStudio.bad("invalid_work_image");
+        }
+        return inputs;
     }
 
     private UUID insert(Target account, JsonNode body) {
@@ -88,7 +112,33 @@ class WorkDrafts {
         if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
             throw ContentStudio.bad("invalid_work_caption");
         }
-        String encoded = body.path("jpeg").asText();
+        var images = imageInputs(body, "jpegs", "jpeg");
+        List<byte[]> jpegs = new ArrayList<>(images.size());
+        var assets = studio.json.createArrayNode();
+        for (JsonNode image : images) {
+            jpegs.add(decodeJpeg(image.textValue()));
+            assets.add("page-" + jpegs.size() + ".jpg");
+        }
+        UUID id = UUID.randomUUID();
+        var plan = studio.json.createObjectNode().put("title", title.isBlank() ? "Work 이미지 초안" : title)
+                .put("caption", caption);
+        plan.putArray("hashtags");
+        plan.putArray("scenes").addObject().put("script", "").put("seconds", 3);
+        plan.putArray("sources");
+        String format = jpegs.size() == 1 ? "IMAGE" : "CAROUSEL";
+        studio.db.update("""
+                INSERT INTO studio_runs(id,owner_id,account_id,format,mode,state,brand,evidence,history,
+                                        plan,assets,source)
+                VALUES (?,?,?,?,'MANUAL','WORK_DRAFT','{}','[]','[]',?::jsonb,?::jsonb,'WORK')
+                """, id, account.owner(), account.account(), format, plan.toString(), assets.toString());
+        for (int index = 0; index < jpegs.size(); index++) {
+            studio.db.update("INSERT INTO studio_work_images(run_id,page,jpeg) VALUES (?,?,?)", id, index + 1, jpegs.get(index));
+        }
+        studio.event(id, "WORK_DRAFT", "work_image_received");
+        return id;
+    }
+
+    private static byte[] decodeJpeg(String encoded) {
         if (encoded.length() > 5_592_408) throw ContentStudio.bad("invalid_work_image");
         byte[] jpeg;
         try {
@@ -99,20 +149,7 @@ class WorkDrafts {
         if (jpeg.length < 4 || jpeg.length > 4_194_304 || jpeg[0] != (byte) 0xff || jpeg[1] != (byte) 0xd8) {
             throw ContentStudio.bad("invalid_work_image");
         }
-        UUID id = UUID.randomUUID();
-        var plan = studio.json.createObjectNode().put("title", title.isBlank() ? "Work 이미지 초안" : title)
-                .put("caption", caption);
-        plan.putArray("hashtags");
-        plan.putArray("scenes").addObject().put("script", "").put("seconds", 3);
-        plan.putArray("sources");
-        studio.db.update("""
-                INSERT INTO studio_runs(id,owner_id,account_id,format,mode,state,brand,evidence,history,
-                                        plan,assets,source)
-                VALUES (?,?,?,'IMAGE','MANUAL','WORK_DRAFT','{}','[]','[]',?::jsonb,'["page-1.jpg"]','WORK')
-                """, id, account.owner(), account.account(), plan.toString());
-        studio.db.update("INSERT INTO studio_work_images(run_id,jpeg) VALUES (?,?)", id, jpeg);
-        studio.event(id, "WORK_DRAFT", "work_image_received");
-        return id;
+        return jpeg;
     }
 
     PublishPreview prepare(String code, String when) {
@@ -133,7 +170,8 @@ class WorkDrafts {
                      WHERE token_hash=?
                     """, digest(nonce), at, digest(code));
             return new PublishPreview(current.draft(), current.username(), plan.path("caption").asText(), at,
-                    nonce, Base64.getEncoder().encodeToString(image(current.draft())), publishingEnabled);
+                    nonce, studio.db.query("SELECT jpeg FROM studio_work_images WHERE run_id=? ORDER BY page",
+                            (rs, row) -> Base64.getEncoder().encodeToString(rs.getBytes(1)), current.draft()), publishingEnabled);
         });
     }
 
@@ -193,9 +231,15 @@ class WorkDrafts {
         if (!code.matches("[A-Za-z0-9_-]{32}")) throw invalidCode();
     }
 
-    byte[] image(UUID id) {
-        return studio.db.query("SELECT jpeg FROM studio_work_images WHERE run_id=?",
-                (rs, row) -> rs.getBytes(1), id).stream().findFirst().orElse(null);
+    static boolean isImageFile(String file) {
+        return file.matches("page-(?:[1-9]|10)\\.jpg");
+    }
+
+    byte[] image(UUID id, String file) {
+        if (!isImageFile(file)) return null;
+        int page = Integer.parseInt(file.substring(5, file.length() - 4));
+        return studio.db.query("SELECT jpeg FROM studio_work_images WHERE run_id=? AND page=?",
+                (rs, row) -> rs.getBytes(1), id, page).stream().findFirst().orElse(null);
     }
 
     @Scheduled(fixedDelayString = "PT1H")
@@ -228,7 +272,7 @@ class WorkDrafts {
 
     record Ticket(String code, OffsetDateTime expiresAt) {}
     record PublishPreview(UUID draftId, String account, String caption, OffsetDateTime publishAt,
-                          String approvalCode, String jpeg, boolean publishingEnabled) {}
+                          String approvalCode, List<String> jpegs, boolean publishingEnabled) {}
     record PublishReceipt(UUID draftId, String account, OffsetDateTime publishAt, String status) {}
     private record PublishGrant(UUID owner, String account, UUID draft, String username, OffsetDateTime requested) {}
     private record Target(UUID owner, String account) {}

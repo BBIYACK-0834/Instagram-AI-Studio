@@ -3,6 +3,8 @@ import { CalendarClock, ChartNoAxesCombined, CircleAlert, FolderOpen, ImagePlus,
 import { api, errorMessage } from './api';
 import type { Account } from './api';
 
+const workImageCount = 10;
+const workImageTotalLimitMiB = 40;
 const workImageUploadLimitMiB = 20;
 const workImageUploadLimit = workImageUploadLimitMiB * 1024 * 1024;
 const workImageAccept = '.jpg,.jpeg,.jpe,.jfif,.png,.apng,.webp,.avif,.heic,.heif,.gif,.bmp,.tif,.tiff,' +
@@ -50,6 +52,9 @@ const metricNames: Record<string, string> = {
 };
 const faults: Record<string, string> = {
   work_import_required:'ChatGPT Work에서 콘텐츠를 만든 뒤 초안함으로 보내 주세요.',
+  invalid_work_image_count:`이미지는 1~${workImageCount}장 사이로 선택해 주세요.`,
+  work_images_total_too_large:`전체 이미지 용량을 ${workImageTotalLimitMiB}MiB 이하로 줄여 주세요.`,
+  studio_public_origin_required:'임시 링크를 만들려면 Studio의 외부 HTTPS 주소를 설정해 주세요.',
   invalid_work_image:'이미지를 읽을 수 없습니다. JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF 파일인지 확인해 주세요.',
   work_image_too_large:`파일 크기가 ${workImageUploadLimitMiB}MiB를 초과했습니다. ${workImageUploadLimitMiB}MiB 이하의 이미지를 선택해 주세요.`,
   work_image_too_small:'가로·세로 320px 이상인 이미지를 선택해 주세요.',
@@ -103,7 +108,7 @@ export function ContentStudio({ account }: { account: Account }) {
   const [notice, setNotice] = useState('');
   const [workCode, setWorkCode] = useState<{code:string;expiresAt:string}>();
   const [readCode, setReadCode] = useState<{code:string;expiresAt:string}>();
-  const [selectedImage, setSelectedImage] = useState<File>();
+  const [selectedImages, setSelectedImages] = useState<File[]>([]);
   const [draftCaption, setDraftCaption] = useState('');
   const [sources, setSources] = useState<Evidence[]>([]);
   const [newSource, setNewSource] = useState(EMPTY_SOURCE);
@@ -200,26 +205,44 @@ export function ContentStudio({ account }: { account: Account }) {
           <summary>MCP 연결 없이 직접 파일 선택</summary>
           <form className="studio-form" onSubmit={event => {
             event.preventDefault();
-            if (!selectedImage) return;
+            const form = event.currentTarget;
             void perform(async () => {
-              if (selectedImage.size > workImageUploadLimit) throw new Error('work_image_too_large');
-              const image = await new Promise<string>((resolve, reject) => {
+              if (!selectedImages.length || selectedImages.length > workImageCount) throw new Error('invalid_work_image_count');
+              if (selectedImages.some(file => file.size > workImageUploadLimit)) throw new Error('work_image_too_large');
+              if (selectedImages.reduce((total, file) => total + file.size, 0) > workImageTotalLimitMiB * 1024 * 1024) {
+                throw new Error('work_images_total_too_large');
+              }
+              const images = await Promise.all(selectedImages.map(file => new Promise<string>((resolve, reject) => {
                 const reader = new FileReader();
                 reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
                 reader.onerror = () => reject(new Error('invalid_work_image'));
-                reader.readAsDataURL(selectedImage);
-              });
+                reader.readAsDataURL(file);
+              })));
               const saved = await api<{draftId:string}>(root + '/work-drafts', {
-                method:'POST', ...jsonBody({image, caption:draftCaption}),
+                method:'POST', ...jsonBody({images, caption:draftCaption}),
               });
-              setSelectedImage(undefined); setDraftCaption(''); select(saved.draftId); await refresh();
+              form.reset(); setSelectedImages([]); setDraftCaption(''); select(saved.draftId); await refresh();
             }, '이미지와 캡션을 초안에 저장했습니다.');
           }}>
-            <label>Work 이미지 · {workImageUploadLimitMiB}MiB 이하<input type="file" required accept={workImageAccept}
-              onChange={event => setSelectedImage(event.target.files?.[0])}/>
-              <small>JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF · 정지 이미지 한 장</small></label>
+            <label className="span-all">Work 이미지 · 최대 {workImageCount}장
+              <input type="file" required multiple accept={workImageAccept} disabled={working}
+                onChange={event => setSelectedImages(Array.from(event.target.files ?? []))} />
+              <small>장당 {workImageUploadLimitMiB}MiB, 전체 {workImageTotalLimitMiB}MiB 이하 · 목록 순서대로 게시</small>
+            </label>
+            {!!selectedImages.length && <ol className="scene-list span-all">{selectedImages.map((file, index) =>
+              <li key={index}>{file.name} <span className="studio-actions">{[-1, 1].map(direction => {
+                const destination = index + direction;
+                return <button key={direction} type="button" className="button subtle"
+                  aria-label={`${index + 1}번 이미지 ${direction < 0 ? '앞으로' : '뒤로'}`}
+                  disabled={working || destination < 0 || destination >= selectedImages.length}
+                  onClick={() => setSelectedImages(previous => {
+                    const ordered = [...previous];
+                    [ordered[index], ordered[destination]] = [ordered[destination], ordered[index]];
+                    return ordered;
+                  })}>{direction < 0 ? '앞으로' : '뒤로'}</button>;
+              })}</span></li>)}</ol>}
             <label className="span-all">캡션<textarea required maxLength={2200} value={draftCaption} onChange={event => setDraftCaption(event.target.value)} /></label>
-            <button className="button subtle" disabled={working || !selectedImage}>초안 저장</button>
+            <button className="button subtle" disabled={working || !selectedImages.length || selectedImages.length > workImageCount}>초안 저장</button>
           </form>
         </details>
       </section>
@@ -387,6 +410,41 @@ function SettingsEditor({ settings, working, username, save, running }: {
   </div>;
 }
 
+function WorkDownloadLinks({ url }: { url:string }) {
+  const [links, setLinks] = useState<{ file:string; url:string; expiresAt:string }[]>([]);
+  const [status, setStatus] = useState('');
+  const [loading, setLoading] = useState(false);
+  async function generate() {
+    setLoading(true);
+    setStatus('');
+    try {
+      setLinks(await api(url, { method:'POST' }));
+    } catch (error) {
+      setStatus(problem(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+  return <div>
+    <button type="button" className="button subtle" disabled={loading} onClick={() => void generate()}>임시 다운로드 링크 만들기</button>
+    {!!links.length && <>
+      <p>발급 후 2시간 동안 링크를 받은 사람이 이미지를 열 수 있어요.</p>
+      <ol className="scene-list">{links.map((link, index) => <li key={link.file}>
+        <a href={link.url} target="_blank" rel="noreferrer">{index + 1}번 이미지 다운로드</a>{' '}
+        <button type="button" className="button subtle" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(link.url);
+            setStatus(`${index + 1}번 이미지 링크를 복사했습니다.`);
+          } catch {
+            setStatus('링크를 열어 주소를 복사해 주세요.');
+          }
+        }}>링크 복사</button>
+      </li>)}</ol>
+    </>}
+    {status && <p role="status">{status}</p>}
+  </div>;
+}
+
 function RunView({ root, run, working, act }: {
   root:string; run:Detail; working:boolean; act:(name:string,body?:object)=>void;
 }) {
@@ -436,7 +494,7 @@ function RunView({ root, run, working, act }: {
       <h3>{run.source === 'WORK' ? '이미지 미리보기' : '제작 결과'}</h3>
       <div className="studio-assets">{run.assets.map(file => {
         const url = root + '/runs/' + run.id + '/assets/' + file;
-        const page = Number(file.match(/page-(\d)/)?.[1]);
+        const page = Number(file.match(/^page-(\d+)\.jpg$/)?.[1]);
         return <div key={file}><div className={'studio-preview' + (file.endsWith('.mp4') ? ' studio-reel' : '')}>
           {file.endsWith('.mp4') ? <video src={'/api'+url} controls playsInline preload="metadata" />
             : <img src={'/api'+url} alt={file} loading="lazy" />}
@@ -445,6 +503,7 @@ function RunView({ root, run, working, act }: {
           {canRevise && page > 0 && <label className="checkbox"><input type="checkbox" checked={pages.includes(page)} onChange={() => revising(page)} />재생성</label>}
         </div></div>;
       })}</div>
+      {run.source === 'WORK' && <WorkDownloadLinks url={root + '/runs/' + run.id + '/download-links'} />}
       <div className="studio-actions">
         {canRevise && <button type="button" className="button subtle" disabled={working || !pages.length} onClick={() => act('revise',{pages})}>선택한 페이지 재생성</button>}
         {run.state === 'APPROVE_MEDIA' && <button type="button" className="button primary" disabled={working} onClick={() => act('approve-media')}>소재 승인 및 검수</button>}

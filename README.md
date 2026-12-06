@@ -456,8 +456,8 @@ PY
 
 ### 6. 예약 테스트, 문제 확인, 종료
 
-- **게시 없이 먼저 시험하려면** `STUDIO_PUBLISH_ENABLED=false` 상태에서 **인스타그램 → AI 스튜디오 → 초안함**에 이미지 한 장과 캡션을 첨부합니다.
-- **실제 예약 게시 테스트**는 아래 [자동 발행 설정 후 예약하기](#자동-발행-설정-후-예약하기)에서 Meta 발행 권한과 GCS를 설정한 뒤 진행합니다. Codespaces에 둔 GCS 자격 증명 파일의 절대 경로를 사용합니다. 설정 후 가까운 미래 시각으로 게시물 한 건을 승인하고 실행 기록과 Instagram에서 결과를 확인하세요.
+- **게시 없이 먼저 시험하려면** `STUDIO_PUBLISH_ENABLED=false` 상태에서 **인스타그램 → AI 스튜디오 → 초안함**에 이미지 여러 장과 캡션을 첨부하고 저장된 순서를 확인합니다.
+- **실제 예약 게시 테스트**는 아래 [자동 발행 설정 후 예약하기](#자동-발행-설정-후-예약하기)에서 Meta 발행 권한과 Studio의 공개 HTTPS 주소를 설정한 뒤 진행합니다. Meta가 가져갈 이미지 링크는 GitHub 로그인 없이 열려야 합니다. 설정 후 가까운 미래 시각으로 게시물 한 건을 승인하고 실행 기록과 Instagram에서 결과를 확인하세요.
 - **화면이 열리지 않으면** 아래 상태와 로그를 확인합니다. 내부 헬스 응답이 정상이면 **Ports**에서 웹 포트와 전달 주소를 확인하세요. [GitHub 포트 전달 문제 해결](https://docs.github.com/en/codespaces/troubleshooting/troubleshooting-port-forwarding-for-github-codespaces)
 
 ```bash
@@ -472,7 +472,7 @@ docker compose logs --tail=100 db backend frontend
 docker compose stop
 ```
 
-같은 Codespace에서 다시 시작하는 기본 명령입니다. GCS를 설정했다면 대신 [자동 발행 설정](#자동-발행-설정-후-예약하기)의 두 Compose 파일을 함께 쓰는 블록을 사용합니다.
+같은 Codespace에서 다시 시작하는 기본 명령입니다.
 
 ```bash
 docker compose up -d
@@ -582,15 +582,15 @@ ChatGPT Work에서 삐야기 이미지를 만들고 캡션을 확정합니다. �
 ### 설정 및 첫 테스트
 
 1. [Codespaces](#github-codespaces에서-실행하기)나 [로컬 PC](#사이트-실행-가이드)에서 Studio를 실행하고 `@yagi_bbi`를 연결합니다. Codespaces의 첫 실행 블록은 `.env`를 처음 만들 때 `STUDIO_WORKER_KEY`도 생성합니다. 해당 값이 비어 있으면 [환경변수 생성 블록](#2-로컬-환경변수-만들기)의 24바이트 난수 예시로 채웁니다. 같은 값이 Compose의 백엔드와 워커에 전달됩니다. 키는 서버에서 관리합니다.
-2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 [Studio 실행 블록](#3-studio-로컬-실행)을 실행합니다. GCS 자격 증명은 초안 저장과 미리보기에 필요하지 않습니다.
+2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 [Studio 실행 블록](#3-studio-로컬-실행)을 실행합니다. 초안 저장과 로그인 상태의 미리보기는 로컬 주소에서도 쓸 수 있습니다.
 3. 맞춤 MCP 쓰기를 사용할 수 있는 ChatGPT 워크스페이스에서는 **Plugins → Add custom MCP server**에서 기존 Studio의 공개 HTTPS 주소 뒤에 `/mcp`를 붙여 연결합니다. 이 서버의 도구 검색은 인증 없이 열려 있으며, 실제 저장에는 Studio가 발급하는 일회용 코드가 필요합니다. Studio 호스팅 주소를 공개 HTTPS로 운영하거나 해당 워크스페이스에서 지원되는 Secure MCP Tunnel을 사용합니다. OpenAI 공식 안내 기준 맞춤 MCP 서버의 쓰기 기능은 Business 및 Enterprise/Edu에서 제공되므로 Plus에서는 아래 직접 파일 선택 경로를 사용하세요. [맞춤 MCP 서버 연결 안내](https://help.openai.com/ko-kr/articles/12584461) · [MCP 연결 테스트 안내](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 4. Studio에서 계정 선택이 `@yagi_bbi`인지 확인하고 **Work 전송 코드 발급**을 누릅니다. 코드는 10분 동안 유효하며 초안 한 건에만 쓸 수 있습니다. 새 코드를 만들면 이전 코드는 무효가 됩니다.
-5. Work에서 해당 플러그인을 선택하고, 생성 파일이 자동으로 연결되지 않으면 **이미지 한 장을 파일로 직접 선택하거나 첨부**합니다. 그 파일과 최종 캡션을 함께 보내도록 요청하고 Studio의 일회용 코드를 사용합니다. `save_studio_image_draft` 결과에 초안 ID가 돌아옵니다. 파일을 찾을 수 없으면 만료된 링크를 복사하는 대신 Work에서 완성본을 다시 선택합니다.
+5. Work에서 해당 플러그인을 선택하고, 생성 파일이 자동으로 연결되지 않으면 **이미지를 게시 순서에 맞춰 파일로 직접 선택하거나 첨부**합니다. “이 이미지들을 첨부 순서대로 캐러셀 초안으로 저장해 줘”처럼 전체 이미지와 최종 캡션을 함께 보내도록 요청하고 Studio의 일회용 코드를 사용합니다. `save_studio_image_draft` 결과에 초안 ID가 돌아옵니다. 파일을 찾을 수 없으면 만료된 링크를 복사하는 대신 Work에서 완성본을 다시 선택합니다.
 6. Studio의 **초안함 → 열기**에서 캡션과 이미지를 확인합니다. 처음에는 **Work 초안 · 승인 전** 상태로 저장되며 게시 일정이 없습니다. 첫 테스트는 여기까지 확인합니다.
 
-MCP 연결 메뉴 또는 쓰기 도구를 사용할 수 없는 경우 Work에서 완성 이미지를 내려받고, Studio의 **초안함 → MCP 연결 없이 직접 파일 선택**에서 이미지 한 장과 최종 캡션을 넣어 저장하세요. 이 경로도 동일한 초안과 미리보기를 사용합니다.
+MCP 연결 메뉴 또는 쓰기 도구를 사용할 수 없는 경우 Work에서 완성 이미지를 내려받고, Studio의 **초안함 → MCP 연결 없이 직접 파일 선택**에서 이미지와 최종 캡션을 넣어 저장하세요. 파일을 여러 장 선택하면 목록에서 앞으로·뒤로 버튼으로 순서를 조정할 수 있습니다.
 
-지원 형식은 JPG/JPEG(JFIF 포함), PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF입니다. 파일의 실제 이미지 형식을 읽으며, 프레임이나 페이지가 하나인 정지 이미지를 사용합니다. MCP 첨부는 12MiB 이하, Studio에서 직접 선택하는 원본은 20MiB 이하입니다. Studio는 4MiB 이하의 JPEG를 저장하고 세로·가로 비율이 발행 범위를 벗어나면 흰 여백을 추가합니다. 캡션은 최대 2,200자입니다. 첫 연동은 이미지 한 장이며, Work에서 캐러셀·릴스 전송은 다음 확장 범위입니다.
+지원 형식은 JPG/JPEG(JFIF 포함), PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF입니다. 파일의 실제 이미지 형식을 읽으며, 프레임이나 페이지가 하나인 정지 이미지를 사용합니다. MCP 첨부는 장당 12MiB 이하, Studio 직접 선택은 장당 20MiB 및 전체 40MiB 이하입니다. Studio는 4MiB 이하의 JPEG를 저장하고 세로·가로 비율이 발행 범위를 벗어나면 흰 여백을 추가합니다. 캡션은 최대 2,200자입니다. 한 초안에 최대 10장까지 넣을 수 있습니다. 한 장은 단일 이미지 게시물, 두 장부터는 선택한 순서의 캐러셀로 발행합니다. 캐러셀을 만들 때는 같은 비율의 이미지를 사용하면 게시 후 여백이나 잘림을 줄일 수 있습니다.
 
 ### Work 채팅에서 최종 승인하기
 
@@ -611,20 +611,23 @@ ChatGPT 예약 작업은 매일 주제·대본·캡션 초안을 준비하거나
 
 ### 자동 발행 설정 후 예약하기
 
-1. Unified Login 구성에 `instagram_content_publish`를 포함합니다. 기존 Instagram Login 앱에서는 `instagram_business_content_publishing`을 준비합니다. Google Cloud Storage 비공개 버킷과 대상 객체를 업로드·읽을 수 있는 발행용 서비스 계정을 준비합니다. 서버의 `.env`에 `STUDIO_GCS_BUCKET`과 서비스 계정 JSON 파일의 절대 경로 `STUDIO_GCS_KEY_FILE`을 넣습니다. Compose의 AI 워커가 읽을 수 있도록 파일 권한을 설정합니다.
-2. `.env`에 `STUDIO_PUBLISH_ENABLED=true`를 넣고 아래 명령으로 반영합니다. 이후에도 이 Compose 조합으로 시작과 업데이트를 실행합니다.
+1. Unified Login 구성에 `instagram_content_publish`를 포함합니다. 기존 Instagram Login 앱에서는 `instagram_business_content_publishing`을 준비합니다. Work 초안 이미지는 Studio의 PostgreSQL에 저장합니다. `.env`의 `STUDIO_PUBLIC_ORIGIN`에는 `https://studio.example.com`처럼 경로 없는 공개 HTTPS 주소를 입력하세요. 비워 두면 `INSTAGRAM_REDIRECT_URI`의 HTTPS 주소에서 도메인을 가져옵니다.
+2. `.env`에 `STUDIO_PUBLISH_ENABLED=true`를 넣고 서버에 반영합니다. Work에서 전송하거나 직접 첨부한 이미지 게시물에는 GCS가 필요 없습니다.
 
 ```bash
-docker compose -f compose.yaml -f compose.gcs.yaml config -q
-docker compose -f compose.yaml -f compose.gcs.yaml up --build -d
+docker compose config -q
+docker compose up --build -d
 ```
 
 3. Studio에서 `@yagi_bbi`를 **다시 연결**하고 Meta에서 발행 권한을 승인합니다. Unified Login은 발행 권한을 포함한 구성 ID를 사용해 재연결합니다. 기존 Instagram Login은 Docker에 설정을 반영한 뒤 재연결하면 OAuth 요청에 발행 권한이 포함됩니다.
 4. **초안함 → 열기**에서 캡션과 이미지 미리보기를 확인한 뒤 예약 일시를 선택하고 **최종 승인 및 예약**을 누릅니다. 시각은 브라우저의 기기 시간으로 입력하고 Studio가 절대 시각으로 저장합니다.
 5. **게시 일정**과 **실행 기록**에서 예약 및 발행 상태를 확인합니다. 예약 시간이 되면 Studio가 발행 요청을 처리하고 Meta에서 미디어를 다시 조회해 성공을 기록합니다. 서버가 꺼져 있거나 Meta 처리에 시간이 걸리면 예약 시각보다 늦어질 수 있습니다. 결과가 불확실하면 자동으로 재발행하지 않고 확인 대기로 기록합니다. 예약을 멈추려면 **게시 설정 → 예약 게시 일시 중지**를 누릅니다.
 
+게시 시 Studio가 장별로 2시간짜리 다운로드 링크를 발급해 Meta에 넘깁니다. 먼저 **초안함 → 열기 → 임시 다운로드 링크 만들기**에서 각 페이지의 링크를 발급하고 시크릿 창에서 내려받을 수 있는지 확인하세요. 이 버튼은 게시를 실행하지 않습니다.
+
+과거 AI 워커가 자체 생성한 제작물까지 발행하는 운영 환경에서는 `compose.gcs.yaml`과 기존 GCS 설정을 함께 사용할 수 있습니다.
+
 - [Meta 발행 API](https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/content-publishing/)
-- [Google Cloud Storage 서명 URL](https://docs.cloud.google.com/storage/docs/access-control/signed-urls)
 
 ### 테스트 실행
 
@@ -655,9 +658,9 @@ Python 워커 의존성을 설치한 환경에서는 지원 이미지 형식과 
 Compute Engine Linux VM에 Docker Engine과 Compose v2를 설치합니다. 고정 외부 IP와 공개 DNS를 연결하고 방화벽에서 웹 포트 80/443을 허용합니다. `STUDIO_DOMAIN`에는 프로토콜·경로를 제외한 도메인만 입력합니다. `COOKIE_SECURE=true`를 설정하고 Meta와 `.env`의 콜백을 해당 도메인의 HTTPS 주소로 등록합니다. Caddy가 공개 HTTPS를 처리하고 PostgreSQL과 AI 워커는 내부 Compose 네트워크에 둡니다.
 
 ```bash
-docker compose -f compose.yaml -f compose.gcs.yaml -f compose.gcp.yaml config -q
-docker compose -f compose.yaml -f compose.gcs.yaml -f compose.gcp.yaml up --build -d
-docker compose -f compose.yaml -f compose.gcs.yaml -f compose.gcp.yaml ps
+docker compose -f compose.yaml -f compose.gcp.yaml config -q
+docker compose -f compose.yaml -f compose.gcp.yaml up --build -d
+docker compose -f compose.yaml -f compose.gcp.yaml ps
 ```
 
-운영 시 `.env`, 서명용 자격 증명, PostgreSQL 및 제작물 볼륨의 저장·백업은 VM 운영자가 관리합니다. DB 작업 대기열과 임대 잠금을 사용해 재시작 후 대기 작업을 복구합니다. 프런트엔드와 로컬 제작물 볼륨, 웹 세션이 같은 VM에 있으므로 수평 확장에는 공유 스토리지 및 공유 세션 구성이 필요합니다. 다른 운영자의 계정을 공개 서비스로 연결하기 전에는 Meta 검수, 공개 개인정보 처리방침, 계정 해지 및 데이터 삭제 절차를 준비하세요. [Compute Engine 인스턴스 안내](https://docs.cloud.google.com/compute/docs/instances/create-start-instance)
+운영 시 `.env`, PostgreSQL 및 제작물 볼륨의 저장·백업은 VM 운영자가 관리합니다. DB 작업 대기열과 임대 잠금을 사용해 재시작 후 대기 작업을 복구합니다. 프런트엔드와 로컬 제작물 볼륨, 웹 세션이 같은 VM에 있으므로 수평 확장에는 공유 스토리지 및 공유 세션 구성이 필요합니다. 다른 운영자의 계정을 공개 서비스로 연결하기 전에는 Meta 검수, 공개 개인정보 처리방침, 계정 해지 및 데이터 삭제 절차를 준비하세요. [Compute Engine 인스턴스 안내](https://docs.cloud.google.com/compute/docs/instances/create-start-instance)

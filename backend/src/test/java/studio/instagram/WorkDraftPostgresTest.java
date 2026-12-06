@@ -28,7 +28,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "STUDIO_WORKER_KEY=work-draft-test-key", "STUDIO_PUBLISH_ENABLED=true",
-        "studio.automation.initial-delay=PT1H"
+        "studio.automation.initial-delay=PT1H", "STUDIO_PUBLIC_ORIGIN=https://studio.example.test"
 })
 @EnabledIfEnvironmentVariable(named = "STUDIO_DB_TEST", matches = "true")
 @EnabledIfEnvironmentVariable(named = "STUDIO_WORK_TEST_IMAGE", matches = ".+")
@@ -84,6 +84,7 @@ class WorkDraftPostgresTest {
         String scheduledId = sendThroughMcp(approvalCode, caption, true);
         var scheduledDraft = json.readTree(request("GET", root + "/runs/" + scheduledId, null, 200).body());
         assertThat(scheduledDraft.path("state").asText()).isEqualTo("QUEUE_PUBLISH");
+        assertThat(scheduledDraft.path("format").asText()).isEqualTo("CAROUSEL");
         assertThat(scheduledDraft.path("publish_at").asText()).isNotBlank();
         assertThat(scheduledDraft.path("events").get(0).path("state").asText()).isEqualTo("QUEUE_PUBLISH");
         engine.tick();
@@ -113,6 +114,73 @@ class WorkDraftPostgresTest {
         var preview = request("GET", draftPath + "/assets/page-1.jpg", null, 200);
         assertThat(preview.headers().firstValue("Content-Type")).contains("image/jpeg");
         assertThat(preview.body()).containsExactly(jpeg.toByteArray());
+    }
+
+    @Test
+    void carouselUsesOrderedSignedDownloadsWithoutCloudStorage() throws Exception {
+        String account = Long.toString(System.currentTimeMillis());
+        String root = "/api/accounts/" + account + "/studio";
+        signIn(account);
+        byte[] first = jpeg(320);
+        byte[] second = jpeg(400);
+        var body = json.createObjectNode().put("caption", "삐야기 두 장");
+        body.putArray("images").add("first input").add("second input");
+        var encoder = Base64.getEncoder();
+        when(worker.normalizeDraftImage("first input")).thenReturn(encoder.encodeToString(first));
+        when(worker.normalizeDraftImage("second input")).thenReturn(encoder.encodeToString(second));
+
+        var saved = request("POST", root + "/work-drafts", body.toString(), 201);
+        UUID id = UUID.fromString(json.readTree(saved.body()).path("draftId").asText());
+        String path = root + "/runs/" + id;
+        assertThat(request("GET", path + "/assets/page-1.jpg", null, 200).body()).containsExactly(first);
+        assertThat(request("GET", path + "/assets/page-2.jpg", null, 200).body()).containsExactly(second);
+        var links = json.readTree(request("POST", path + "/download-links", null, 200).body());
+        assertThat(links).hasSize(2);
+        assertThat(publicDownload(links.get(0).path("url").asText(), 200)).containsExactly(first);
+        String secondLink = links.get(1).path("url").asText();
+        assertThat(publicDownload(secondLink, 200)).containsExactly(second);
+        publicDownload(secondLink.replace("page-2.jpg", "page-1.jpg"), 404);
+        publicDownload(secondLink.replaceFirst("expires=[0-9]+", "expires=1"), 404);
+        publicDownload(secondLink.split("\\?")[0], 404);
+        assertThat(HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(origin() + path + "/download-links"))
+                .header("X-Studio-Request", "1").POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        verify(instagram, never()).createContainer(any(), anyMap(), any());
+
+        request("POST", path + "/actions/approve-publish", json.createObjectNode()
+                .put("publishAt", ContentStudio.now().plusDays(1).toString()).toString(), 204);
+        db.update("UPDATE studio_runs SET next_at=now(),publish_at=now() WHERE id=?", id);
+        when(instagram.createContainer(eq(account), anyMap(), eq("test-token"))).thenAnswer(call -> {
+            java.util.Map<String,String> parameters = call.getArgument(1);
+            if (parameters.containsKey("children")) return "parent";
+            return parameters.get("image_url").contains("page-1.jpg") ? "first" : "second";
+        });
+        engine.tick();
+        var ordered = inOrder(instagram);
+        ordered.verify(instagram).createContainer(eq(account), argThat(params ->
+                "true".equals(params.get("is_carousel_item")) && params.get("image_url").contains("page-1.jpg")), eq("test-token"));
+        ordered.verify(instagram).createContainer(eq(account), argThat(params ->
+                "true".equals(params.get("is_carousel_item")) && params.get("image_url").contains("page-2.jpg")), eq("test-token"));
+        ordered.verify(instagram).createContainer(eq(account), argThat(params ->
+                "CAROUSEL".equals(params.get("media_type")) && "first,second".equals(params.get("children"))), eq("test-token"));
+        verify(worker, never()).delivery(any(), anyString());
+        verify(instagram, never()).publish(any(), any(), any());
+        assertThat(json.readTree(request("GET", path, null, 200).body()).path("state").asText()).isEqualTo("WAIT_CONTAINER");
+    }
+
+    private byte[] jpeg(int width) throws IOException {
+        var output = new ByteArrayOutputStream();
+        assertThat(ImageIO.write(new BufferedImage(width, 320, BufferedImage.TYPE_INT_RGB), "JPEG", output)).isTrue();
+        return output.toByteArray();
+    }
+
+    private byte[] publicDownload(String link, int expected) throws IOException, InterruptedException {
+        assertThat(link).startsWith("https://studio.example.test");
+        var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(
+                link.replace("https://studio.example.test", origin()))).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(response.statusCode()).isEqualTo(expected);
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        return response.body();
     }
 
     @Test
@@ -216,7 +284,7 @@ class WorkDraftPostgresTest {
     }
 
     private String sendThroughMcp(String code, String caption, boolean approve) throws Exception {
-        return mcp(approve ? "--approve" : "--upload-only", code + "\n" + caption)
+        return mcp(approve ? "--approve-carousel" : "--upload-only", code + "\n" + caption)
                 .lines().filter(line -> line.matches("[0-9a-f-]{36}")).findFirst().orElseThrow();
     }
 

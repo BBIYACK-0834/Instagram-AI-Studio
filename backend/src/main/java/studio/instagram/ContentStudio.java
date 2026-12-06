@@ -319,7 +319,7 @@ class ContentStudio {
 
     void verifyAsset(UUID owner, String account, UUID id, String file) {
         own(owner, account);
-        if (!file.matches("(page-[1-8]\\.jpg|reel\\.mp4)")) throw bad("invalid_asset");
+        if (!WorkDrafts.isImageFile(file) && !file.equals("reel.mp4")) throw bad("invalid_asset");
         boolean exists = false;
         for (JsonNode asset : read(row(id, owner, account).get("assets"))) {
             exists |= file.equals(asset.asText());

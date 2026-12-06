@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -20,6 +21,16 @@ from pillow_heif import register_heif_opener
 MAX_DOWNLOAD = 12 * 1024 * 1024
 MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
+IMAGE_FIELDS = ("image", *(f"image_{page}" for page in range(2, 11)))
+ATTACHMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "download_url": {"type": "string"}, "file_id": {"type": "string"},
+        "mime_type": {"type": "string"}, "file_name": {"type": "string"},
+    },
+    "required": ["download_url", "file_id"],
+    "additionalProperties": False,
+}
 WORK_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "HEIF", "GIF", "BMP", "TIFF")
 APP_URI = "ui://studio/work-publish.html"
 APP_MIME = "text/html;profile=mcp-app"
@@ -149,19 +160,14 @@ async def tools() -> list[types.Tool]:
     return [types.Tool(
         name="save_studio_image_draft",
         title="삐야기 Studio에 이미지 초안 저장",
-        description="사용자가 선택한 이미지 한 장과 캡션을 Studio의 해당 계정 초안함에 저장합니다. Instagram에 게시하거나 예약하지 않습니다.",
+        description=("사용자가 선택한 이미지 1~10장과 캡션을 Studio 초안함에 저장합니다. "
+                     "첫 장은 image, 이후 이미지는 image_2부터 원하는 게시 순서대로 전달합니다. "
+                     "여러 장은 캐러셀 초안 한 건이 되며, 저장 시에는 게시하거나 예약하지 않습니다."),
         inputSchema={
             "type": "object",
             "properties": {
-                "image": {
-                    "type": "object",
-                    "properties": {
-                        "download_url": {"type": "string"}, "file_id": {"type": "string"},
-                        "mime_type": {"type": "string"}, "file_name": {"type": "string"},
-                    },
-                    "required": ["download_url", "file_id"],
-                    "additionalProperties": False,
-                },
+                **{field: dict(ATTACHMENT_SCHEMA, description=f"게시 순서 {page}번째 사용자 첨부 이미지")
+                   for page, field in enumerate(IMAGE_FIELDS, start=1)},
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200},
                 "title": {"type": "string", "maxLength": 150},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
@@ -177,7 +183,7 @@ async def tools() -> list[types.Tool]:
         },
         annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
         securitySchemes=[{"type": "noauth"}],
-        _meta={"openai/fileParams": ["image"], "securitySchemes": [{"type": "noauth"}]},
+        _meta={"openai/fileParams": list(IMAGE_FIELDS), "securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
         name="prepare_studio_image_publish",
         title="Instagram 게시 승인 카드 열기",
@@ -260,23 +266,30 @@ async def read_resource(uri):
 def prepare_publish(arguments: dict) -> types.CallToolResult:
     data = studio("/prepare-publish", {"code": arguments["draft_code"], "publishAt": arguments.get("publish_at", "")})
     metadata = {"approvalCode": data.pop("approvalCode")}
-    with Image.open(io.BytesIO(base64.b64decode(data.pop("jpeg")))) as preview:
-        preview.thumbnail((520, 520))
-        buffer = io.BytesIO()
-        preview.save(buffer, "JPEG", quality=84)
-        metadata["preview"] = base64.b64encode(buffer.getvalue()).decode()
+    metadata["previews"] = []
+    for jpeg in data.pop("jpegs"):
+        with Image.open(io.BytesIO(base64.b64decode(jpeg))) as preview:
+            preview.thumbnail((360, 360))
+            buffer = io.BytesIO()
+            preview.save(buffer, "JPEG", quality=84)
+            metadata["previews"].append(base64.b64encode(buffer.getvalue()).decode())
     return types.CallToolResult(structuredContent=data, _meta=metadata, content=[
         types.TextContent(type="text", text="게시 내용을 보여 주는 승인 카드입니다. 최종 승인 버튼을 눌러야 등록됩니다.")
     ])
 
 
+def encode_attachment(url: str) -> str:
+    return base64.b64encode(as_jpeg(download(url))).decode()
+
+
 def save_image(arguments: dict) -> dict:
     code = arguments["draft_code"]
     studio("/check", {"code": code})
-    jpeg = as_jpeg(download(arguments["image"]["download_url"]))
+    urls = [arguments[field]["download_url"] for field in IMAGE_FIELDS if field in arguments]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jpegs = list(pool.map(encode_attachment, urls))
     saved = studio("", {
-        "code": code, "caption": arguments["caption"], "title": arguments.get("title", ""),
-        "jpeg": base64.b64encode(jpeg).decode(),
+        "code": code, "caption": arguments["caption"], "title": arguments.get("title", ""), "jpegs": jpegs,
     })
     return {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
 
@@ -317,4 +330,4 @@ async def call_tool(name: str, arguments: dict):
 
 
 manager = StreamableHTTPSessionManager(app=server, json_response=True, stateless=True,
-                                      max_request_body_size=32 * 1024)
+                                      max_request_body_size=96 * 1024)

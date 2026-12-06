@@ -42,17 +42,7 @@ class ContentWorkerClient {
     }
 
     String delivery(UUID run, String file) {
-        return deliveryRequest(run, file, "{}");
-    }
-
-    String delivery(UUID run, String file, byte[] jpeg) {
-        if (jpeg == null) throw failure("asset_not_found");
-        String body = json.createObjectNode().put("jpeg", java.util.Base64.getEncoder().encodeToString(jpeg)).toString();
-        return deliveryRequest(run, file, body);
-    }
-
-    private String deliveryRequest(UUID run, String file, String body) {
-        String url = call("/delivery/" + run + "/" + file, body).path("url").asText();
+        String url = call("/delivery/" + run + "/" + file, "{}").path("url").asText();
         if (!url.startsWith("https://")) {
             throw failure("gcs_delivery_failed");
         }

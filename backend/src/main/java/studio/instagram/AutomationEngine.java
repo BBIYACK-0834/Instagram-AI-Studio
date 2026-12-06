@@ -23,14 +23,14 @@ class AutomationEngine {
     private final InstagramData data;
     private final Accounts accounts;
     private final boolean publishEnabled;
-    private final WorkDrafts drafts;
+    private final WorkMediaLinks links;
     @Value("${studio.legacy-ai.enabled:false}")
     private boolean legacyAi;
     private final long textCost;
     private final long imageCost;
 
     AutomationEngine(ContentStudio studio, ContentWorkerClient worker, InstagramData data, Accounts accounts,
-            WorkDrafts drafts, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
+            WorkMediaLinks links, @Value("${STUDIO_PUBLISH_ENABLED:false}") boolean publishEnabled,
             @Value("${STUDIO_TEXT_RESERVE_MICROUSD:100000}") long textCost,
             @Value("${STUDIO_IMAGE_RESERVE_MICROUSD:250000}") long imageCost) {
         if (textCost <= 0 || imageCost <= 0 || textCost > 100_000_000 || imageCost > 100_000_000) {
@@ -40,7 +40,7 @@ class AutomationEngine {
         this.worker = worker;
         this.data = data;
         this.accounts = accounts;
-        this.drafts = drafts;
+        this.links = links;
         this.publishEnabled = publishEnabled;
         this.textCost = textCost;
         this.imageCost = imageCost;
@@ -281,13 +281,12 @@ class AutomationEngine {
                     "media_type", "REELS", "video_url", worker.delivery(job.id(), "reel.mp4"),
                     "caption", caption, "share_to_feed", "true"), token);
             case "IMAGE" -> instagram.createContainer(job.account(), Map.of(
-                    "image_url", "WORK".equals(job.source()) ? worker.delivery(job.id(), "page-1.jpg", drafts.image(job.id()))
-                            : worker.delivery(job.id(), "page-1.jpg"), "caption", caption), token);
+                    "image_url", delivery(job, "page-1.jpg"), "caption", caption), token);
             case "CAROUSEL", "COMIC" -> {
                 var children = new ArrayList<String>();
                 for (JsonNode asset : job.assets()) {
                     children.add(instagram.createContainer(job.account(), Map.of("is_carousel_item", "true",
-                            "image_url", worker.delivery(job.id(), asset.asText())), token));
+                            "image_url", delivery(job, asset.asText())), token));
                 }
                 yield instagram.createContainer(job.account(), Map.of("media_type", "CAROUSEL",
                         "children", String.join(",", children), "caption", caption), token);
@@ -298,6 +297,10 @@ class AutomationEngine {
             studio.db.update("UPDATE studio_runs SET container_id=?,publish_at=coalesce(publish_at,now()) WHERE id=? AND state=?", id, job.id(), job.state());
             studio.transition(job.id(), job.state(), "WAIT_CONTAINER", ContentStudio.now().plusSeconds(20), null);
         });
+    }
+
+    private String delivery(Job job, String file) {
+        return "WORK".equals(job.source()) ? links.issue(job.id(), file).url() : worker.delivery(job.id(), file);
     }
 
     private void ready(Job job) {

@@ -7,8 +7,8 @@
   body { margin: 0; }
   main { padding: 16px 18px; border: 1px solid #80808055; border-radius: 14px; }
   h2, p { margin: 0 0 10px; } h2 { font-size: 1.15rem; }
-  img { display: block; max-width: 100%; max-height: 290px; border-radius: 8px; margin: 0 auto 12px; }
-  img[hidden] { display: none; }
+  #images { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
+  img { display: block; max-width: min(85%, 290px); height: 220px; object-fit: contain; border-radius: 8px; flex: 0 0 auto; }
   #caption { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
   button { background: #4841a5; color: white; padding: 8px 14px; font: inherit; font-weight: 600; border: 0; border-radius: 8px; cursor: pointer; }
   button:disabled { opacity: .55; cursor: default; }
@@ -17,7 +17,7 @@
 <main>
   <h2>Instagram 게시 승인</h2>
   <p id="destination">초안을 불러오는 중입니다.</p>
-  <img id="image" alt="Instagram 게시 이미지 미리보기" hidden>
+  <div id="images" aria-label="Instagram 게시 이미지 미리보기"></div>
   <p id="caption"></p>
   <button id="approve" type="button" disabled>최종 승인</button>
   <p id="status" role="status"></p>
@@ -54,9 +54,14 @@
     const when = data.publishAt ? time.format(new Date(data.publishAt)) + ' (KST)' : '승인 후 바로 게시 대기열에 추가';
     el('destination').textContent = '@' + data.account + ' · ' + when;
     el('caption').textContent = data.caption;
-    if (/^[A-Za-z0-9+/]+={0,2}$/.test(metadata.preview || '')) {
-      el('image').src = 'data:image/jpeg;base64,' + metadata.preview;
-      el('image').hidden = false;
+    const images = el('images');
+    images.replaceChildren();
+    for (const [index, preview] of (metadata.previews ?? []).entries()) {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(preview)) continue;
+      const image = document.createElement('img');
+      image.src = 'data:image/jpeg;base64,' + preview;
+      image.alt = `게시 이미지 ${index + 1}`;
+      images.append(image);
     }
     button.textContent = data.publishAt ? '최종 승인 및 예약' : '최종 승인 및 바로 게시';
     button.disabled = !data.publishingEnabled;

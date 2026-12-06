@@ -23,7 +23,7 @@ import main
 import work_mcp
 
 
-async def smoke(url: str, code: str, caption: str, approval: bool) -> str:
+async def smoke(url: str, code: str, caption: str, approval: bool, carousel: bool = False) -> str:
     async with (httpx.AsyncClient(trust_env=False) as http,
                 streamable_http_client(url, http_client=http) as (read, write, _)):
         async with ClientSession(read, write) as session:
@@ -33,10 +33,13 @@ async def smoke(url: str, code: str, caption: str, approval: bool) -> str:
                 "save_studio_image_draft", "prepare_studio_image_publish", "confirm_studio_image_publish",
             }
             assert descriptor["confirm_studio_image_publish"].meta["ui"]["visibility"] == ["app"]
-            assert descriptor["save_studio_image_draft"].meta["openai/fileParams"] == ["image"]
+            assert descriptor["save_studio_image_draft"].meta["openai/fileParams"] == list(work_mcp.IMAGE_FIELDS)
             arguments = {"image": {"file_id": "work-selected-image",
                                     "download_url": "https://files.oaiusercontent.com/work-selected-image"},
                          "draft_code": code, "caption": caption}
+            if carousel:
+                arguments["image_2"] = {"file_id": "work-selected-image-2",
+                                        "download_url": "https://files.oaiusercontent.com/work-selected-image-2"}
             saved = await session.call_tool("save_studio_image_draft", arguments)
             assert not saved.isError, saved.content
             assert saved.structuredContent["status"] == "WORK_DRAFT"
@@ -53,6 +56,7 @@ async def smoke(url: str, code: str, caption: str, approval: bool) -> str:
             assert card.structuredContent["caption"] == caption
             assert card.structuredContent["account"] == "yagi_bbi"
             assert card.structuredContent["draftId"] == draft
+            assert len(card.meta["previews"]) == (2 if carousel else 1)
             assert "approvalCode" not in card.structuredContent
             assert not any(card.meta["approvalCode"] in item.text for item in card.content)
             resource = await session.read_resource(work_mcp.APP_URI)
@@ -131,7 +135,8 @@ if __name__ == "__main__":
 
         def selected_download(url: str) -> bytes:
             work_mcp.check_url(url)
-            assert url == "https://files.oaiusercontent.com/work-selected-image"
+            assert url in ("https://files.oaiusercontent.com/work-selected-image",
+                           "https://files.oaiusercontent.com/work-selected-image-2")
             return raw
 
         work_mcp.download = selected_download
@@ -151,7 +156,8 @@ if __name__ == "__main__":
             if "--insights" in sys.argv:
                 print(asyncio.run(insights_smoke(url, code, old_code)))
             else:
-                print(asyncio.run(smoke(url, code, caption, "--approve" in sys.argv)))
+                carousel = "--approve-carousel" in sys.argv
+                print(asyncio.run(smoke(url, code, caption, "--approve" in sys.argv or carousel, carousel)))
         finally:
             uv.should_exit = True
             thread.join(timeout=10)
