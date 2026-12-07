@@ -543,6 +543,10 @@ function RunView({ root, run, working, act }: {
         {run.format === 'THUMBNAIL' ? '제작 완료' : (workDraft || schedule) ? '최종 승인 및 예약' : '지금 게시 승인'}
       </button>
     </form>}
+    {run.publish_at && <section className="panel studio-panel" aria-labelledby="scheduled-publish-heading">
+      <h3 id="scheduled-publish-heading">예약 게시 시각</h3>
+      <p><time dateTime={run.publish_at}>{date(run.publish_at)}</time> (한국 시간)</p>
+    </section>}
     {run.state === 'PUBLISH_UNCERTAIN' && <form className="panel studio-panel studio-form" onSubmit={event => {
       event.preventDefault(); act('reconcile',{mediaId});
     }}><label>실제로 게시된 Instagram 미디어 ID<input required inputMode="numeric" pattern="[0-9]+" value={mediaId} onChange={event => setMediaId(event.target.value)} /></label>
@@ -560,7 +564,11 @@ function RunView({ root, run, working, act }: {
       {([['keep','유지할 점'],['experiments','다음 실험'],['caveats','해석 범위']] as const).map(([key,label]) => <div key={key}>
         <h4>{label}</h4><ul>{run.feedback?.[key].map((item,index) => <li key={index}>{item}</li>)}</ul></div>)}
     </section>}
-    <details className="panel studio-panel"><summary>실행 기록</summary><ul className="studio-list">{run.events.map((event,index) =>
-      <li key={index}><span>{states[event.state] ?? event.state}{event.detail && ' · ' + event.detail}</span><time>{date(event.occurred_at)}</time></li>)}</ul></details>
+    <details className="panel studio-panel"><summary>실행 기록</summary>
+      {!!run.events.length && <p>상태가 바뀐 시각 (한국 시간)</p>}
+      <ul className="studio-list">{run.events.map((event,index) =>
+        <li key={index}><span>{states[event.state] ?? event.state}{event.detail && ' · ' + event.detail}</span>
+          <time dateTime={event.occurred_at}>{date(event.occurred_at)}</time></li>)}</ul>
+    </details>
   </article>;
 }
