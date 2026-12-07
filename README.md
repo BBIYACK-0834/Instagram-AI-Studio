@@ -579,11 +579,27 @@ Studio의 **내 콘텐츠**에서 게시물 또는 릴스를 열고 **Work용 �
 
 ChatGPT Work에서 삐야기 이미지를 만들고 캡션을 확정합니다. 기존 Instagram AI Studio의 **AI 스튜디오 → 초안함**에서 받아 미리보고, 운영자가 최종 승인한 시각에 Studio가 발행합니다. 이 경로에는 별도 OpenAI API 키가 필요 없습니다. Studio는 AI 생성, 검수 및 피드백을 위해 GPT를 호출하지 않습니다. 기존 분석 화면에는 Meta에서 수집한 지표와 Studio가 계산한 점수가 표시됩니다.
 
-### 설정 및 첫 테스트
+### Plus에서 비공개 Work 플러그인 사용하기
+
+삐야기 Studio 연결 앱에서는 Studio 계정을 처음 한 번 허용합니다. 연결이 유지되는 동안 채팅에서 전송 코드를 입력할 필요가 없습니다.
+
+1. 기존 Codespaces의 Studio 저장소에서 아래 명령을 실행합니다. 포트 8080의 HTTPS 주소는 연결 Site의 `STUDIO_ORIGIN`과 같아야 하고 Work 및 Meta가 해당 주소에 접속할 수 있어야 합니다.
+
+    ```bash
+    git pull --ff-only origin integration/sns-naver
+    docker compose -f compose.yaml -f compose.work-site.yaml up -d --build
+    ```
+
+2. Studio에 로그인한 브라우저에서 [삐야기 Studio 연결](https://bbiyagi-studio-work.goodstudy0905.chatgpt.site/connect)을 열고 `@yagi_bbi`를 선택해 **연결 허용**을 누릅니다. 같은 화면에서 연결 해제도 할 수 있습니다. Work에 앱이 표시되지 않으면 **Plugins → Personal → Created by you**에서 **삐야기 Studio 연결**을 설치 또는 연결합니다.
+3. Work에서 “이 이미지들을 첨부 순서대로 삐야기 Studio에 초안으로 저장해 줘”라고 요청합니다. 이미지가 자동으로 첨부되지 않으면 파일을 직접 선택합니다. 새 대화에서 다른 앱이 선택되면 `@삐야기 Studio 연결`을 선택할 수 있습니다.
+4. 즉시 게시 또는 한국 시간으로 예약을 요청한 다음 Work가 제공한 링크에서 계정·이미지·캡션·시간을 확인하고 최종 승인합니다. 이 앱의 최종 확인 화면은 Studio 브라우저 탭에서 열립니다. “이 초안 게시됐는지 확인하고 이미지 다운로드 링크 줘”라고 요청하면 한국 시간 기준 예약·요청 시각과 실제 게시 결과, 장별 다운로드 링크를 확인합니다.
+5. 예약과 발행을 처리할 때 Studio 백엔드가 실행 중이어야 합니다. 일반 서버라면 Site의 `STUDIO_ORIGIN`을 새 HTTPS 주소로 바꾸고 다시 배포합니다. 이미지 초안은 기존 PostgreSQL에 저장하므로 별도 버킷이 필요 없습니다.
+
+### 기존 맞춤 MCP 설정 및 첫 테스트
 
 1. [Codespaces](#github-codespaces에서-실행하기)나 [로컬 PC](#사이트-실행-가이드)에서 Studio를 실행하고 `@yagi_bbi`를 연결합니다. Codespaces의 첫 실행 블록은 `.env`를 처음 만들 때 `STUDIO_WORKER_KEY`도 생성합니다. 해당 값이 비어 있으면 [환경변수 생성 블록](#2-로컬-환경변수-만들기)의 24바이트 난수 예시로 채웁니다. 같은 값이 Compose의 백엔드와 워커에 전달됩니다. 키는 서버에서 관리합니다.
 2. 첫 초안 테스트에서는 `STUDIO_PUBLISH_ENABLED=false`로 두고 [Studio 실행 블록](#3-studio-로컬-실행)을 실행합니다. 초안 저장과 로그인 상태의 미리보기는 로컬 주소에서도 쓸 수 있습니다.
-3. 맞춤 MCP 쓰기를 사용할 수 있는 ChatGPT 워크스페이스에서는 **Plugins → Add custom MCP server**에서 기존 Studio의 공개 HTTPS 주소 뒤에 `/mcp`를 붙여 연결합니다. 이 서버의 도구 검색은 인증 없이 열려 있으며, 실제 저장에는 Studio가 발급하는 일회용 코드가 필요합니다. Studio 호스팅 주소를 공개 HTTPS로 운영하거나 해당 워크스페이스에서 지원되는 Secure MCP Tunnel을 사용합니다. OpenAI 공식 안내 기준 맞춤 MCP 서버의 쓰기 기능은 Business 및 Enterprise/Edu에서 제공되므로 Plus에서는 아래 직접 파일 선택 경로를 사용하세요. [맞춤 MCP 서버 연결 안내](https://help.openai.com/ko-kr/articles/12584461) · [MCP 연결 테스트 안내](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+3. 맞춤 MCP 쓰기를 사용할 수 있는 ChatGPT 워크스페이스에서는 **Plugins → Add custom MCP server**에서 기존 Studio의 공개 HTTPS 주소 뒤에 `/mcp`를 붙여 연결합니다. 이 서버의 도구 검색은 인증 없이 열려 있으며, 실제 저장에는 Studio가 발급하는 일회용 코드가 필요합니다. Studio 호스팅 주소를 공개 HTTPS로 운영하거나 해당 워크스페이스에서 지원되는 Secure MCP Tunnel을 사용합니다. OpenAI 공식 안내 기준 맞춤 MCP 서버의 쓰기 기능은 Business 및 Enterprise/Edu에서 제공됩니다. Plus에서는 위 비공개 Work 플러그인 또는 아래 직접 파일 선택 경로를 사용하세요. [맞춤 MCP 서버 연결 안내](https://help.openai.com/ko-kr/articles/12584461) · [MCP 연결 테스트 안내](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 4. Studio에서 계정 선택이 `@yagi_bbi`인지 확인하고 **Work 전송 코드 발급**을 누릅니다. 코드는 10분 동안 유효하며 초안 한 건에만 쓸 수 있습니다. 새 코드를 만들면 이전 코드는 무효가 됩니다.
 5. Work에서 해당 플러그인을 선택하고, 생성 파일이 자동으로 연결되지 않으면 **이미지를 게시 순서에 맞춰 파일로 직접 선택하거나 첨부**합니다. “이 이미지들을 첨부 순서대로 캐러셀 초안으로 저장해 줘”처럼 전체 이미지와 최종 캡션을 함께 보내도록 요청하고 Studio의 일회용 코드를 사용합니다. `save_studio_image_draft` 결과에 초안 ID가 돌아옵니다. 파일을 찾을 수 없으면 만료된 링크를 복사하는 대신 Work에서 완성본을 다시 선택합니다.
 6. Studio의 **초안함 → 열기**에서 캡션과 이미지를 확인합니다. 처음에는 **Work 초안 · 승인 전** 상태로 저장되며 게시 일정이 없습니다. 첫 테스트는 여기까지 확인합니다.
@@ -604,7 +620,7 @@ MCP 연결 메뉴 또는 쓰기 도구를 사용할 수 없는 경우 Work에서
 
 #### 하루 한 건 반복 운영
 
-ChatGPT 예약 작업은 매일 주제·대본·캡션 초안을 준비하거나 제작을 알리는 데 활용할 수 있습니다. 이 앱의 Work 연동은 유효한 승인용 코드와 직접 클릭을 전제로 하므로 예약 작업만으로 이미지 생성부터 실계정 발행까지 무인으로 이어지지 않습니다. 승인한 게시물은 Studio에서 날짜를 나눠 예약할 수 있고, 정해진 시점에는 Studio 서버가 처리하므로 ChatGPT 창을 열어둘 필요가 없습니다.
+ChatGPT 예약 작업은 매일 주제·대본·캡션 초안을 준비하거나 제작을 알리는 데 활용할 수 있습니다. Work에서 최종 발행에는 운영자의 확인이 필요하므로 예약 작업만으로 이미지 생성부터 실계정 발행까지 무인으로 이어지지 않습니다. 승인한 게시물은 Studio에서 날짜를 나눠 예약할 수 있고, 정해진 시점에는 Studio 서버가 처리하므로 ChatGPT 창을 열어둘 필요가 없습니다.
 
 - [ChatGPT 예약 작업](https://help.openai.com/ko-kr/articles/10291617)
 - [맞춤 MCP 연결 및 지원 요금제](https://help.openai.com/ko-kr/articles/12584461)

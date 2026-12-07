@@ -95,6 +95,22 @@ class WorkDrafts {
         });
     }
 
+    UUID saveAttachments(UUID owner, String account, JsonNode body, ContentWorkerClient worker) {
+        studio.settings(owner, account);
+        var urls = imageInputs(body, "urls", "url");
+        for (JsonNode url : urls) {
+            if (url.textValue().length() > 8192) throw ContentStudio.bad("invalid_work_image");
+        }
+        var fields = studio.json.createObjectNode().put("caption", body.path("caption").asText(""))
+                .put("title", body.path("title").asText(""));
+        fields.set("jpegs", worker.importWorkAttachments(urls));
+        return studio.tx.execute(status -> {
+            studio.config(owner, account, true);
+            studio.settings(owner, account);
+            return insert(new Target(owner, account), fields);
+        });
+    }
+
     private JsonNode imageInputs(JsonNode body, String multiple, String single) {
         JsonNode inputs = body.has(multiple) ? body.get(multiple) : studio.json.createArrayNode().add(body.path(single));
         if (!inputs.isArray() || inputs.isEmpty() || inputs.size() > MAX_IMAGES) {

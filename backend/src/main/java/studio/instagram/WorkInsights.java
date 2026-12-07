@@ -61,8 +61,12 @@ class WorkInsights {
 
     MediaList media(String code, String cursor, String format) {
         Target target = authorize(code);
+        return media(target.owner(), target.account(), target.username(), cursor, format);
+    }
+
+    MediaList media(UUID owner, String account, String username, String cursor, String format) {
         if (!List.of("all", "feed", "reels").contains(format)) throw ContentStudio.bad("invalid_media_filter");
-        var page = data.media(target.owner(), target.account(), cursor);
+        var page = data.media(owner, account, cursor);
         List<Media> items = new ArrayList<>();
         for (JsonNode item : page.items()) {
             String product = item.path("media_product_type").asText();
@@ -74,7 +78,7 @@ class WorkInsights {
                     item.path("timestamp").asText(null), link(item.path("permalink"), true),
                     link(item.path("VIDEO".equals(type) ? "thumbnail_url" : "media_url"), false)));
         }
-        return new MediaList(target.username(), items, page.nextCursor(), ContentStudio.now());
+        return new MediaList(username, items, page.nextCursor(), ContentStudio.now());
     }
 
     Report report(String code, String media) {

@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
@@ -13,7 +14,9 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from work_mcp import MAX_DIRECT_UPLOAD, DraftImageError, as_jpeg, manager
+from work_mcp import (
+    MAX_DIRECT_UPLOAD, DraftImageError, TransferError, as_jpeg, encode_attachment, manager,
+)
 
 @asynccontextmanager
 async def lifespan(_app):
@@ -330,6 +333,22 @@ def normalize_work_image(body: dict) -> dict:
     except DraftImageError as error:
         raise HTTPException(422, error.code) from None
     return {"jpeg": base64.b64encode(data).decode()}
+
+
+@app.post("/import-work-attachments", dependencies=[Depends(internal)])
+def import_work_attachments(body: dict) -> dict:
+    urls = body.get("urls")
+    if not isinstance(urls, list) or not 1 <= len(urls) <= 10:
+        raise HTTPException(422, "invalid_work_image_count")
+    if any(not isinstance(url, str) or not url or len(url) > 8192 for url in urls):
+        raise HTTPException(422, "invalid_work_image")
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            return {"jpegs": list(pool.map(encode_attachment, urls))}
+    except DraftImageError as error:
+        raise HTTPException(422, error.code) from None
+    except TransferError:
+        raise HTTPException(422, "work_attachment_unavailable") from None
 
 
 @app.post("/delivery/{run_id}/{filename}", dependencies=[Depends(internal)])

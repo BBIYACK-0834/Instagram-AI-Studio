@@ -41,6 +41,10 @@ class ContentWorkerClient {
         return call("/normalize-work-image", request.toString()).path("jpeg").asText();
     }
 
+    JsonNode importWorkAttachments(JsonNode urls) {
+        return call("/import-work-attachments", json.createObjectNode().set("urls", urls).toString()).path("jpegs");
+    }
+
     String delivery(UUID run, String file) {
         String url = call("/delivery/" + run + "/" + file, "{}").path("url").asText();
         if (!url.startsWith("https://")) {

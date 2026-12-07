@@ -1,0 +1,5 @@
+services:
+  backend:
+    environment:
+      STUDIO_WORK_SITE_ORIGIN: https://bbiyagi-studio-work.goodstudy0905.chatgpt.site
+      STUDIO_WORK_SITE_PUBLIC_KEY: MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/dFQwJTwKtpDGMEy5AFoVHq0yEYJt4oMAhldUwyxIkLVZ+W+dwF/+w4KT1cUwHeCAh/btU9hb2+nYbG/0d/FVw==
