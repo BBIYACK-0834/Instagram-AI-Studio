@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.net.URI;
 import java.time.*;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -27,8 +28,10 @@ class ContentStudio {
     final ObjectMapper json;
     private final Accounts accounts;
     private final ContentWorkerClient worker;
-    @org.springframework.beans.factory.annotation.Value("${studio.legacy-ai.enabled:false}")
+    @Value("${studio.legacy-ai.enabled:false}")
     private boolean legacyAi;
+    @Value("${STUDIO_PUBLISH_ENABLED:false}")
+    private boolean publishingEnabled;
 
     ContentStudio(JdbcTemplate db, TransactionTemplate tx, ObjectMapper json, Accounts accounts, ContentWorkerClient worker) {
         this.db = db;
@@ -262,8 +265,13 @@ class ContentStudio {
                         }
                         if ((workDraft ? !at.isAfter(now()) : at.isBefore(now().minusMinutes(1))) || at.isAfter(now().plusDays(90))) throw bad("invalid_publish_time");
                     }
-                    db.update("UPDATE studio_runs SET publish_at=? WHERE id=?", at, id);
-                    transition(id, current, "QUEUE_PUBLISH", at, null);
+                    queuePublication(id, current, at, null);
+                }
+                case "publish-now" -> {
+                    requireState(current, "WORK_DRAFT");
+                    if (!publishingEnabled) throw new StudioError(HttpStatus.CONFLICT, "publishing_disabled");
+                    if (settings.path("paused").asBoolean()) throw new StudioError(HttpStatus.CONFLICT, "publishing_paused");
+                    queuePublication(id, current, now(), "publish_now_requested");
                 }
                 case "retry" -> {
                     requireState(current, "FAILED");
@@ -413,7 +421,16 @@ class ContentStudio {
         return rows.getFirst();
     }
 
+    private void queuePublication(UUID id, String state, OffsetDateTime at, String eventDetail) {
+        db.update("UPDATE studio_runs SET publish_at=? WHERE id=?", at, id);
+        transition(id, state, "QUEUE_PUBLISH", at, null, eventDetail);
+    }
+
     void transition(UUID id, String from, String to, OffsetDateTime next, String error) {
+        transition(id, from, to, next, error, error);
+    }
+
+    private void transition(UUID id, String from, String to, OffsetDateTime next, String error, String eventDetail) {
         var deadline = to.equals("COMPLETE") || to.equals("CANCELLED") ? now() : null;
         if (db.update("""
                 UPDATE studio_runs SET state=?,next_at=?,lease_until=NULL,error_code=?,finished_at=?,
@@ -422,7 +439,7 @@ class ContentStudio {
                 """, to, next, error, deadline, to, id, from) == 0) {
             throw new StudioError(HttpStatus.CONFLICT, "run_state_changed");
         }
-        event(id, to, error);
+        event(id, to, eventDetail);
     }
 
     void event(UUID id, String state, String detail) {

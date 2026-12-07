@@ -14,6 +14,7 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -166,6 +167,37 @@ class WorkDraftPostgresTest {
         verify(worker, never()).delivery(any(), anyString());
         verify(instagram, never()).publish(any(), any(), any());
         assertThat(json.readTree(request("GET", path, null, 200).body()).path("state").asText()).isEqualTo("WAIT_CONTAINER");
+    }
+
+    @Test
+    void explicitlyPublishingNowQueuesTheDraftOnceWithoutAScheduledTime() throws Exception {
+        String account = Long.toString(System.currentTimeMillis());
+        String root = "/api/accounts/" + account + "/studio";
+        signIn(account);
+        when(worker.normalizeDraftImage("selected")).thenReturn(Base64.getEncoder().encodeToString(jpeg(320)));
+        var body = json.createObjectNode().put("caption", "즉시 게시 테스트").put("image", "selected");
+        var saved = request("POST", root + "/work-drafts", body.toString(), 201);
+        UUID id = UUID.fromString(json.readTree(saved.body()).path("draftId").asText());
+        String path = root + "/runs/" + id;
+
+        request("POST", root + "/running?enabled=false", null, 204);
+        var paused = request("POST", path + "/actions/publish-now", "{}", 409);
+        assertThat(json.readTree(paused.body()).path("error").asText()).isEqualTo("publishing_paused");
+        request("POST", root + "/running?enabled=true", null, 204);
+
+        OffsetDateTime before = ContentStudio.now().minusSeconds(1);
+        request("POST", path + "/actions/publish-now", "{}", 204);
+        request("POST", path + "/actions/publish-now", "{}", 400);
+        var queued = json.readTree(request("GET", path, null, 200).body());
+        assertThat(queued.path("state").asText()).isEqualTo("QUEUE_PUBLISH");
+        assertThat(queued.path("error_code").isNull()).isTrue();
+        assertThat(OffsetDateTime.parse(queued.path("publish_at").asText()))
+                .isBetween(before, ContentStudio.now());
+        assertThat(queued.path("events").get(0).path("detail").asText()).isEqualTo("publish_now_requested");
+        assertThat(queued.path("events").size()).isEqualTo(2);
+        assertThat(db.queryForObject("SELECT next_at<=now() FROM studio_runs WHERE id=?", Boolean.class, id)).isTrue();
+        verify(instagram, never()).publish(any(), any(), any());
+        request("POST", path + "/actions/cancel", "{}", 204);
     }
 
     private byte[] jpeg(int width) throws IOException {

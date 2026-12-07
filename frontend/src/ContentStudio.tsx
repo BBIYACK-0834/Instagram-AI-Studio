@@ -70,6 +70,7 @@ const faults: Record<string, string> = {
   openai_not_configured:'서버의 OPENAI_API_KEY 설정이 필요합니다.',
   openai_request_failed:'OpenAI 요청에 실패했습니다. 키 권한, 모델, 사용 한도를 확인하세요.',
   publishing_disabled:'서버에서 Instagram 발행을 활성화하고 필요 권한으로 계정을 다시 연결하세요.',
+  publishing_paused:'게시가 일시 중지되어 있습니다. 게시 설정에서 다시 시작해 주세요.',
   invalid_reference_video:'MP4 원본 영상의 형식 또는 크기를 확인해 주세요.',
   gcs_not_configured:'게시용 Google Cloud Storage 버킷 설정이 필요합니다.',
   gcs_delivery_failed:'GCS 업로드 또는 서명 URL 발급에 실패했습니다.',
@@ -447,7 +448,7 @@ function WorkDownloadLinks({ url }: { url:string }) {
   </div>;
 }
 
-function PublicationSummary({ root, run }: { root:string; run:Detail }) {
+function PublicationSummary({ root, run, publishNow, status }: { root:string; run:Detail; publishNow:boolean; status:string }) {
   const [permalink, setPermalink] = useState<string>();
   const [linkError, setLinkError] = useState('');
   const url = root + '/runs/' + run.id + '/published-link';
@@ -468,8 +469,8 @@ function PublicationSummary({ root, run }: { root:string; run:Detail }) {
 
   return <section className="panel studio-panel" aria-labelledby="publication-heading">
     <h3 id="publication-heading">Instagram 게시 결과</h3>
-    <p role="status"><strong>{publishedAt ? '게시 완료' : states[run.state] ?? run.state}</strong></p>
-    {run.publish_at && <p>예약 게시 시각 <time dateTime={run.publish_at}>{date(run.publish_at)}</time> (한국 시간)</p>}
+    <p role="status"><strong>{publishedAt ? '게시 완료' : status}</strong></p>
+    {run.publish_at && <p>{publishNow ? '즉시 게시 요청 시각' : '예약 게시 시각'} <time dateTime={run.publish_at}>{date(run.publish_at)}</time> (한국 시간)</p>}
     {publishedAt && <p>실제 게시 시각 <time dateTime={publishedAt}>{date(publishedAt)}</time> (한국 시간)</p>}
     {permalink && <div className="studio-actions">
       <a className="button subtle" href={permalink} target="_blank" rel="noreferrer">Instagram에서 게시물 보기 <ExternalLink size={16} aria-hidden="true" /></a>
@@ -491,10 +492,12 @@ function RunView({ root, run, working, act }: {
   const canCancel = !run.media_id && ['WORK_DRAFT','PLAN','APPROVE_PLAN','RENDER','APPROVE_MEDIA','REVIEW','REVIEW_REQUIRED','APPROVE_PUBLISH','QUEUE_PUBLISH','WAIT_CONTAINER','FAILED'].includes(run.state);
   const workDraft = run.state === 'WORK_DRAFT';
   const canPublish = workDraft || ['APPROVE_PUBLISH','REVIEW_REQUIRED'].includes(run.state);
+  const publishNow = run.events.some(event => event.detail === 'publish_now_requested');
+  const status = publishNow && run.state === 'QUEUE_PUBLISH' ? '즉시 게시 대기' : states[run.state] ?? run.state;
   const revising = (index:number) => setPages(previous => previous.includes(index) ? previous.filter(page => page !== index) : [...previous,index]);
   return <article className="studio-stack">
     <div className="panel studio-panel studio-toolbar">
-      <div><h2>{run.plan?.title ?? formats[run.format]}</h2><p>{states[run.state] ?? run.state}</p>
+      <div><h2>{run.plan?.title ?? formats[run.format]}</h2><p>{status}</p>
         {run.error_code && <p className="notice" role="status">{faults[run.error_code] ?? run.error_code}</p>}</div>
       <div className="studio-actions">
         {run.state === 'FAILED' && <button type="button" className="button primary" disabled={working} onClick={() => act('retry')}>재시도</button>}
@@ -574,8 +577,14 @@ function RunView({ root, run, working, act }: {
       <button className="button primary" disabled={working || (workDraft && !schedule) || (run.state === 'REVIEW_REQUIRED' && !acknowledged)}>
         {run.format === 'THUMBNAIL' ? '제작 완료' : (workDraft || schedule) ? '최종 승인 및 예약' : '지금 게시 승인'}
       </button>
+      {workDraft && <button type="button" className="button subtle" disabled={working} onClick={() => {
+        if (!window.confirm('이 초안을 연결된 Instagram 계정에 지금 게시할까요?')) return;
+        setPublishError('');
+        act('publish-now', {}, setPublishError);
+      }}>지금 게시</button>}
     </form>}
-    {(run.publish_at || run.published_at || run.state === 'QUEUE_PUBLISH') && <PublicationSummary root={root} run={run} />}
+    {(run.publish_at || run.published_at || run.state === 'QUEUE_PUBLISH') &&
+      <PublicationSummary root={root} run={run} publishNow={publishNow} status={status} />}
     {run.state === 'PUBLISH_UNCERTAIN' && <form className="panel studio-panel studio-form" onSubmit={event => {
       event.preventDefault(); act('reconcile',{mediaId});
     }}><label>실제로 게시된 Instagram 미디어 ID<input required inputMode="numeric" pattern="[0-9]+" value={mediaId} onChange={event => setMediaId(event.target.value)} /></label>
@@ -596,7 +605,8 @@ function RunView({ root, run, working, act }: {
     <details className="panel studio-panel"><summary>실행 기록</summary>
       {!!run.events.length && <p>상태가 바뀐 시각 (한국 시간)</p>}
       <ul className="studio-list">{run.events.map((event,index) =>
-        <li key={index}><span>{states[event.state] ?? event.state}{event.detail && ' · ' + event.detail}</span>
+        <li key={index}><span>{event.detail === 'publish_now_requested' ? '즉시 게시 요청' :
+          (states[event.state] ?? event.state) + (event.detail ? ' · ' + event.detail : '')}</span>
           <time dateTime={event.occurred_at}>{date(event.occurred_at)}</time></li>)}</ul>
     </details>
   </article>;
