@@ -57,12 +57,15 @@ class AutomationPostgresTest {
         studio.running(owner, "4001", true);
         tick(id, "QUEUE_PUBLISH", "WAIT_CONTAINER");
         tick(id, "WAIT_CONTAINER", "CONFIRM_PUBLISHED");
+        assertThatThrownBy(() -> studio.publishedLink(owner, "4001", id)).hasMessage("publication_not_confirmed");
+        verify(instagram, never()).mediaDetail("9002", "long");
         tick(id, "CONFIRM_PUBLISHED", "PUBLISHED");
         verify(instagram, times(1)).publish("4001", "9001", "long");
 
         when(instagram.mediaDetail("9002", "long")).thenReturn(json.readTree("""
-                {"owner":{"id":"4001"},"media_product_type":"FEED"}
+                {"id":"9002","owner":{"id":"4001"},"media_product_type":"FEED","permalink":"https://www.instagram.com/p/test/"}
                 """));
+        assertThat(studio.publishedLink(owner, "4001", id)).isEqualTo("https://www.instagram.com/p/test/");
         when(instagram.insight(eq("9002"), anyString(), eq("long")))
                 .thenReturn(json.readTree("{\"data\":[{\"name\":\"reach\",\"values\":[{\"value\":12}]}]}"));
         for (int age : new int[]{1, 24, 72, 168}) {
@@ -73,6 +76,7 @@ class AutomationPostgresTest {
         assertThat((java.util.List<?>) detail.get("snapshots")).hasSize(4);
         assertThat(((com.fasterxml.jackson.databind.JsonNode) detail.get("feedback")).path("summary").asText())
                 .isEqualTo("표본 부족");
+        assertThat(studio.publishedLink(owner, "4001", id)).isEqualTo("https://www.instagram.com/p/test/");
     }
 
     @Test

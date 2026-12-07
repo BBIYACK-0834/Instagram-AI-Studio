@@ -110,6 +110,11 @@ class ContentStudioController {
         return studio.run(StudioController.requireUser(request), account, id);
     }
 
+    @GetMapping("/runs/{id}/published-link")
+    Map<String,String> publishedLink(HttpServletRequest request, @PathVariable String account, @PathVariable UUID id) {
+        return Map.of("permalink", studio.publishedLink(StudioController.requireUser(request), account, id));
+    }
+
     @PostMapping(value = "/runs/{id}/actions/{action}", headers = "X-Studio-Request=1")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void action(HttpServletRequest request, @PathVariable String account, @PathVariable UUID id,

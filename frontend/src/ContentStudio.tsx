@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, FolderOpen, ImagePlus, Play, Save, Sparkles, Square, TrendingUp } from 'lucide-react';
-import { api, errorMessage } from './api';
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, ExternalLink, FolderOpen, ImagePlus, Play, Save, Sparkles, Square, TrendingUp } from 'lucide-react';
+import { api, errorMessage, instagramLink } from './api';
 import type { Account } from './api';
 
 const workImageCount = 10;
@@ -80,6 +80,7 @@ const faults: Record<string, string> = {
   invalid_plan:'제목·캡션 길이 또는 장면 수·노출 시간을 확인해 주세요.',
   trends_unavailable:'한국 검색 트렌드 피드를 불러올 수 없습니다. 참고 자료는 직접 추가할 수 있습니다.',
   publish_result_unknown:'Instagram에서 실제 게시 여부를 확인해 주세요. 중복 발행을 막기 위해 자동 재발행을 보류합니다.',
+  publication_link_unavailable:'Instagram 원본 링크를 확인할 수 없습니다.',
   media_caption_mismatch:'게시된 콘텐츠의 캡션이 이 작업과 일치하지 않습니다.',
   container_not_confirmed_unpublished:'Meta가 발행 컨테이너의 실패 또는 만료를 확인한 뒤에만 종료할 수 있습니다.',
   daily_post_limit:'일일 게시 한도에 도달했습니다. 다음 날 다시 확인합니다.',
@@ -340,7 +341,7 @@ function RunList({ runs, select, empty = '아직 작업이 없습니다.' }: { r
   return <div className="panel studio-panel">
     {!runs.length ? <p>{empty}</p> : <ul className="studio-list">{runs.map(run => <li key={run.id}>
       <div><strong>{run.title ?? formats[run.format] + ' 작업'}</strong>
-        <p>{states[run.state] ?? run.state} · {date(run.published_at ?? run.publish_at ?? run.created_at)}</p></div>
+        <p>{run.published_at ? '게시 완료' : states[run.state] ?? run.state} · {date(run.published_at ?? run.publish_at ?? run.created_at)}</p></div>
       <button type="button" className="button subtle" onClick={() => select(run.id)}>열기</button>
     </li>)}</ul>}
   </div>;
@@ -446,6 +447,37 @@ function WorkDownloadLinks({ url }: { url:string }) {
   </div>;
 }
 
+function PublicationSummary({ root, run }: { root:string; run:Detail }) {
+  const [permalink, setPermalink] = useState<string>();
+  const [linkError, setLinkError] = useState('');
+  const url = root + '/runs/' + run.id + '/published-link';
+  const publishedAt = run.published_at;
+
+  useEffect(() => {
+    if (!publishedAt) return;
+    const controller = new AbortController();
+    api<{permalink:string}>(url, {signal:controller.signal}).then(result => {
+      const link = instagramLink(result.permalink);
+      if (!link) throw new Error('publication_link_unavailable');
+      setPermalink(link);
+    }).catch(error => {
+      if (!controller.signal.aborted) setLinkError(problem(error));
+    });
+    return () => controller.abort();
+  }, [publishedAt, url]);
+
+  return <section className="panel studio-panel" aria-labelledby="publication-heading">
+    <h3 id="publication-heading">Instagram 게시 결과</h3>
+    <p role="status"><strong>{publishedAt ? '게시 완료' : states[run.state] ?? run.state}</strong></p>
+    {run.publish_at && <p>예약 게시 시각 <time dateTime={run.publish_at}>{date(run.publish_at)}</time> (한국 시간)</p>}
+    {publishedAt && <p>실제 게시 시각 <time dateTime={publishedAt}>{date(publishedAt)}</time> (한국 시간)</p>}
+    {permalink && <div className="studio-actions">
+      <a className="button subtle" href={permalink} target="_blank" rel="noreferrer">Instagram에서 게시물 보기 <ExternalLink size={16} aria-hidden="true" /></a>
+    </div>}
+    {linkError && <p className="notice" role="status">{linkError}</p>}
+  </section>;
+}
+
 function RunView({ root, run, working, act }: {
   root:string; run:Detail; working:boolean; act:(name:string,body?:object,reportError?:(message:string)=>void)=>void;
 }) {
@@ -462,7 +494,7 @@ function RunView({ root, run, working, act }: {
   const revising = (index:number) => setPages(previous => previous.includes(index) ? previous.filter(page => page !== index) : [...previous,index]);
   return <article className="studio-stack">
     <div className="panel studio-panel studio-toolbar">
-      <div><h2>{run.plan?.title ?? formats[run.format]}</h2><p>{states[run.state] ?? run.state}{run.published_at ? ' · ' + date(run.published_at) : ''}</p>
+      <div><h2>{run.plan?.title ?? formats[run.format]}</h2><p>{states[run.state] ?? run.state}</p>
         {run.error_code && <p className="notice" role="status">{faults[run.error_code] ?? run.error_code}</p>}</div>
       <div className="studio-actions">
         {run.state === 'FAILED' && <button type="button" className="button primary" disabled={working} onClick={() => act('retry')}>재시도</button>}
@@ -543,10 +575,7 @@ function RunView({ root, run, working, act }: {
         {run.format === 'THUMBNAIL' ? '제작 완료' : (workDraft || schedule) ? '최종 승인 및 예약' : '지금 게시 승인'}
       </button>
     </form>}
-    {run.publish_at && <section className="panel studio-panel" aria-labelledby="scheduled-publish-heading">
-      <h3 id="scheduled-publish-heading">예약 게시 시각</h3>
-      <p><time dateTime={run.publish_at}>{date(run.publish_at)}</time> (한국 시간)</p>
-    </section>}
+    {(run.publish_at || run.published_at || run.state === 'QUEUE_PUBLISH') && <PublicationSummary root={root} run={run} />}
     {run.state === 'PUBLISH_UNCERTAIN' && <form className="panel studio-panel studio-form" onSubmit={event => {
       event.preventDefault(); act('reconcile',{mediaId});
     }}><label>실제로 게시된 Instagram 미디어 ID<input required inputMode="numeric" pattern="[0-9]+" value={mediaId} onChange={event => setMediaId(event.target.value)} /></label>

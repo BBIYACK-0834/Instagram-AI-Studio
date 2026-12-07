@@ -317,6 +317,30 @@ class ContentStudio {
         tx.executeWithoutResult(status -> transition(id, "PUBLISH_UNCERTAIN", "CANCELLED", null, null));
     }
 
+    String publishedLink(UUID owner, String account, UUID id) {
+        own(owner, account);
+        var run = row(id, owner, account);
+        if (run.get("published_at") == null || !(run.get("media_id") instanceof String mediaId)) {
+            throw new StudioError(HttpStatus.NOT_FOUND, "publication_not_confirmed");
+        }
+        return accounts.withAccount(owner, account, (instagram, token) -> {
+            JsonNode media = instagram.mediaDetail(mediaId, token);
+            String link = media.path("permalink").asText();
+            if (mediaId.equals(media.path("id").asText())) {
+                try {
+                    URI uri = URI.create(link);
+                    String host = uri.getHost();
+                    if ("https".equalsIgnoreCase(uri.getScheme()) && uri.getUserInfo() == null
+                            && (uri.getPort() == -1 || uri.getPort() == 443)
+                            && ("www.instagram.com".equalsIgnoreCase(host) || "instagram.com".equalsIgnoreCase(host))) {
+                        return link;
+                    }
+                } catch (IllegalArgumentException ignored) { }
+            }
+            throw new StudioError(HttpStatus.BAD_GATEWAY, "publication_link_unavailable");
+        });
+    }
+
     void verifyAsset(UUID owner, String account, UUID id, String file) {
         own(owner, account);
         if (!WorkDrafts.isImageFile(file) && !file.equals("reel.mp4")) throw bad("invalid_asset");
