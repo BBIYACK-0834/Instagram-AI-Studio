@@ -64,6 +64,7 @@ const faults: Record<string, string> = {
   invalid_work_caption:'2,200자 이내의 캡션을 입력해 주세요.',
   publish_time_required:'발행할 날짜와 시간을 선택해 주세요.',
   invalid_publish_time:'지금부터 90일 이내의 미래 시간을 선택해 주세요.',
+  invalid_run_state:'작업 상태가 바뀌었습니다. 화면에 표시된 현재 상태를 확인해 주세요.',
   budget_exceeded:'AI 예산이 부족합니다. 브랜드·자동 운영에서 일일·월간 한도를 확인하세요.',
   worker_not_configured:'서버의 STUDIO_WORKER_KEY 설정이 필요합니다.',
   openai_not_configured:'서버의 OPENAI_API_KEY 설정이 필요합니다.',
@@ -163,9 +164,9 @@ export function ContentStudio({ account }: { account: Account }) {
     return () => { current = false; clearInterval(ticker); };
   }, [selected, root]);
 
-  async function perform(task: () => Promise<void>, message = '') {
+  async function perform(task: () => Promise<void>, message = '', reportError: (message:string) => void = setError) {
     setWorking(true); setError(''); setNotice('');
-    try { await task(); setNotice(message); } catch (ex) { setError(problem(ex)); } finally { setWorking(false); }
+    try { await task(); setNotice(message); } catch (ex) { reportError(problem(ex)); } finally { setWorking(false); }
   }
 
   function select(id: string) { setDetail(undefined); setSelected(id); setSection('work'); }
@@ -248,7 +249,7 @@ export function ContentStudio({ account }: { account: Account }) {
       </section>
       {selected && (!detail ? <p className="panel empty">작업을 불러오는 중…</p>
         : <RunView key={detail.id + ':' + detail.state + ':' + JSON.stringify(detail.plan)} root={root} run={detail}
-            working={working} act={(name, body = {}) => void perform(() => action(detail.id, name, body))} />)}
+            working={working} act={(name, body = {}, reportError) => void perform(() => action(detail.id, name, body), '', reportError)} />)}
       {!selected && <RunList runs={runs.filter(run => run.state === 'WORK_DRAFT')} select={select} empty="아직 받은 초안이 없습니다." />}
     </>}
     {settings && section === 'settings' && <SettingsEditor key={account.id} settings={settings} working={working} username={account.username}
@@ -446,10 +447,11 @@ function WorkDownloadLinks({ url }: { url:string }) {
 }
 
 function RunView({ root, run, working, act }: {
-  root:string; run:Detail; working:boolean; act:(name:string,body?:object)=>void;
+  root:string; run:Detail; working:boolean; act:(name:string,body?:object,reportError?:(message:string)=>void)=>void;
 }) {
   const [edited, setEdited] = useState(run.plan);
   const [schedule, setSchedule] = useState('');
+  const [publishError, setPublishError] = useState('');
   const [mediaId, setMediaId] = useState('');
   const [acknowledged, setAcknowledged] = useState(false);
   const [pages, setPages] = useState<number[]>([]);
@@ -515,12 +517,28 @@ function RunView({ root, run, working, act }: {
     </section>}
     {canPublish && <form className="panel studio-panel studio-form" onSubmit={event => {
       event.preventDefault();
-      act('approve-publish',{publishAt:schedule ? new Date(schedule).toISOString() : null,acknowledgeReview:acknowledged});
+      const publishAt = schedule ? new Date(schedule) : null;
+      const now = Date.now();
+      if (publishAt && (!Number.isFinite(publishAt.getTime()) || publishAt.getTime() > now + 90 * 24 * 60 * 60 * 1000)) {
+        setPublishError(faults.invalid_publish_time);
+        return;
+      }
+      if (publishAt && (workDraft ? publishAt.getTime() <= now : publishAt.getTime() < now - 60000)) {
+        setPublishError('선택한 예약 시간이 지났습니다. 현재 시간보다 뒤로 다시 선택해 주세요.');
+        return;
+      }
+      setPublishError('');
+      act('approve-publish', {publishAt:publishAt?.toISOString() ?? null, acknowledgeReview:acknowledged}, setPublishError);
     }}>
       <h3 className="span-all">{run.format === 'THUMBNAIL' ? '다운로드용 썸네일 확정' : 'Instagram 발행 승인'}</h3>
-      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)<input type="datetime-local" required={workDraft} value={schedule} onChange={event => setSchedule(event.target.value)} /></label>}
+      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)
+        <input type="datetime-local" required={workDraft} value={schedule} disabled={working}
+          aria-describedby={publishError ? 'publish-error' : undefined}
+          onChange={event => { setSchedule(event.target.value); setPublishError(''); }} />
+      </label>}
       {run.state === 'REVIEW_REQUIRED' && <label className="checkbox span-all"><input type="checkbox" checked={acknowledged}
         onChange={event => setAcknowledged(event.target.checked)} />검수 결과를 직접 확인했습니다.</label>}
+      {publishError && <p id="publish-error" className="notice span-all" role="alert">{publishError}</p>}
       <button className="button primary" disabled={working || (workDraft && !schedule) || (run.state === 'REVIEW_REQUIRED' && !acknowledged)}>
         {run.format === 'THUMBNAIL' ? '제작 완료' : (workDraft || schedule) ? '최종 승인 및 예약' : '지금 게시 승인'}
       </button>
