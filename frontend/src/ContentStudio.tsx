@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, ChartNoAxesCombined, CircleAlert, ExternalLink, FolderOpen, ImagePlus, Play, Save, Sparkles, Square, TrendingUp } from 'lucide-react';
+import { CalendarClock, ChartNoAxesCombined, CircleAlert, Copy, ExternalLink, FolderOpen, ImagePlus, Play, Save, Sparkles, Square, TrendingUp } from 'lucide-react';
 import { api, errorMessage, instagramLink } from './api';
 import type { Account } from './api';
 
@@ -187,9 +187,10 @@ export function ContentStudio({ account }: { account: Account }) {
     <div aria-live="polite">{error && <p className="notice"><CircleAlert size={17} />{error}</p>}{notice && <p className="studio-message">{notice}</p>}</div>
     {!settings && <button className="button subtle" disabled={working} onClick={() => void perform(refresh)}>다시 불러오기</button>}
     {settings && section === 'work' && <>
+      <MonetizationPromptBuilder username={account.username} notify={msg => { setNotice(msg); setError(''); }} />
       <section className="panel studio-panel">
         <div className="studio-toolbar">
-          <div><h2>Work 초안함 · @{account.username}</h2><p>Work에서 보낸 이미지는 여기에서 확인하고 게시 시간을 선택합니다.</p></div>
+          <div><h2>Work 초안함 · @{account.username}</h2><p>개인용 Bearer 토큰을 연결했다면 코드 발급 없이 Work에서 바로 초안이 들어옵니다.</p></div>
           <button type="button" className="button subtle" disabled={working} onClick={() => void perform(refresh)}>초안 새로고침</button>
         </div>
         <div className="studio-actions">
@@ -479,10 +480,80 @@ function PublicationSummary({ root, run, publishNow, status }: { root:string; ru
   </section>;
 }
 
+function nextPrimeSlot(hour: number, minute: number): string {
+  const target = new Date();
+  target.setSeconds(0, 0);
+  target.setHours(hour, minute, 0, 0);
+  if (target.getTime() <= Date.now() + 5 * 60 * 1000) {
+    target.setDate(target.getDate() + 1);
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+}
+
+function MonetizationPromptBuilder({ username, notify }: { username: string; notify: (msg: string) => void }) {
+  const [niche, setNiche] = useState<'character_toon' | 'living_item' | 'finance_tip'>(
+    username === 'yagi_bbi' ? 'character_toon' : 'living_item'
+  );
+  const [naverMode, setNaverMode] = useState<'affiliate' | 'info' | 'sponsored'>('affiliate');
+  const [topic, setTopic] = useState('');
+  const [alsoNaver, setAlsoNaver] = useState(true);
+
+  const prompt = [
+    `대상 인스타그램 계정: @${username}`,
+    `선택 분야(niche): ${niche}`,
+    `발행 채널: ${alsoNaver ? `인스타그램 + 네이버 블로그(${naverMode} 모드)` : '인스타그램 단독'}`,
+    topic.trim() ? `지정 주제/상품: ${topic.trim()}` : '주제: 실시간 한국 트렌드와 과거 고성과 포맷을 결합해 가장 조회수·저장·공유가 잘 터질 주제로 자동 선정',
+    '',
+    '다음 순서대로 Studio MCP 도구를 호출해 실행해 줘:',
+    `1. get_account_growth_brief(account="${username}")를 호출해 기존 게시물 성과(저장·공유 상위 패턴)와 최근 다룬 주제를 확인해서 중복을 피해 줘.`,
+    '2. get_korean_trends()를 호출해 오늘 한국에서 관심이 집중된 키워드 중 우리 분야에 자연스럽게 녹일 수 있는 요소가 있는지 확인해 줘.',
+    `3. get_writing_guidelines(niche="${niche}", channel="${alsoNaver ? 'both' : 'instagram'}", naver_mode="${naverMode}")를 호출해 2026 알고리즘 최적화 규칙을 정확히 적용해 줘.`,
+    '4. 첫 장에서 스크롤을 멈추게 하는 강력한 후킹과 슬라이드별 정보 밀도를 높인 캐러셀 이미지(4~7장, 4:5 비율)를 순서대로 생성해 줘.',
+    `5. 생성이 끝나면 save_studio_image_draft(account="${username}", ...)로 인스타그램 초안함에 저장해 줘. 캡션에는 내가 마지막에 채울 [내 한 줄 코멘트/실사용 평] 자리를 표시해 줘.`,
+    ...(alsoNaver ? ['6. 같은 주제를 검색 유입에 최적화된 네이버 블로그 원고로 확장 작성해서 save_naver_blog_draft(...)로 네이버 블로그 초안함에도 함께 저장해 줘.'] : []),
+  ].join('\n');
+
+  return <section className="panel studio-panel">
+    <div className="studio-toolbar">
+      <div><h2>수익화 원클릭 프롬프트 생성기 · @{username}</h2>
+        <p>아래 옵션을 고르고 복사해 ChatGPT Work에 붙여넣으면 트렌드·과거 성과 분석부터 인스타+네이버 초안 저장까지 한 번에 실행합니다.</p></div>
+      <button type="button" className="button primary" onClick={() => {
+        void navigator.clipboard.writeText(prompt).then(() => notify('ChatGPT Work 실행 프롬프트를 복사했습니다. Work 채팅창에 그대로 붙여넣으세요.'));
+      }}><Copy size={16} /> 프롬프트 원클릭 복사</button>
+    </div>
+    <div className="studio-form">
+      <label>분야 (3대 핵심 수익 니치)
+        <select value={niche} onChange={e => setNiche(e.target.value as typeof niche)}>
+          <option value="character_toon">@yagi_bbi 캐릭터 공감툰 (DM 공유·팬덤 폭발형)</option>
+          <option value="living_item">살림·자취 꿀템 (쿠팡/브랜드커넥트 제휴 전환형)</option>
+          <option value="finance_tip">재테크·지원금·직장인 꿀팁 (압도적 저장·검색 유입형)</option>
+        </select>
+      </label>
+      <label>네이버 블로그 동시 생성
+        <select value={alsoNaver ? naverMode : 'none'} onChange={e => {
+          if (e.target.value === 'none') setAlsoNaver(false);
+          else { setAlsoNaver(true); setNaverMode(e.target.value as typeof naverMode); }
+        }}>
+          <option value="affiliate">동시 생성 · 제휴 수익형 (대가성 문구 포함)</option>
+          <option value="info">동시 생성 · 정보성 SEO (신뢰·검색 노출 쌓기용)</option>
+          <option value="sponsored">동시 생성 · 협찬/체험단 원고</option>
+          <option value="none">인스타그램만 생성</option>
+        </select>
+      </label>
+      <label className="span-all">오늘 다룰 주제 또는 제휴 상품명 (비워 두면 실시간 트렌드 + 과거 고성과 주제로 자동 기획)
+        <input value={topic} maxLength={200} placeholder="예: 다이소 3천 원 주방 꿀템 4가지 / 청년 월세 지원금 / 월요일 출근 공감"
+          onChange={e => setTopic(e.target.value)} />
+      </label>
+    </div>
+  </section>;
+}
+
 function RunView({ root, run, working, act }: {
   root:string; run:Detail; working:boolean; act:(name:string,body?:object,reportError?:(message:string)=>void)=>void;
 }) {
   const [edited, setEdited] = useState(run.plan);
+  const [workCaption, setWorkCaption] = useState(run.plan?.caption ?? '');
   const [schedule, setSchedule] = useState('');
   const [publishError, setPublishError] = useState('');
   const [mediaId, setMediaId] = useState('');
@@ -504,7 +575,18 @@ function RunView({ root, run, working, act }: {
         {canCancel && <button type="button" className="button subtle" disabled={working} onClick={() => act('cancel')}>작업 취소</button>}
       </div>
     </div>
-    {run.source === 'WORK' && run.plan && <section className="panel studio-panel"><h3>캡션 미리보기</h3><p>{run.plan.caption}</p></section>}
+    {run.source === 'WORK' && run.plan && <section className="panel studio-panel">
+      <h3>캡션 확인 및 내 한 줄 코멘트 추가</h3>
+      {workDraft ? <div className="studio-form">
+        <label className="span-all">AI 티를 없애고 전환율을 높이기 위해 [내 한 줄 코멘트/실사용 평]이나 프로필 링크 안내를 다듬어 저장하세요.
+          <textarea rows={7} maxLength={2200} value={workCaption} onChange={e => setWorkCaption(e.target.value)} />
+        </label>
+        <div className="studio-actions">
+          <button type="button" className="button subtle" disabled={working || !workCaption.trim() || workCaption === run.plan.caption}
+            onClick={() => act('update-caption', { caption: workCaption })}><Save size={16} /> 캡션 수정 저장</button>
+        </div>
+      </div> : <p>{run.plan.caption}</p>}
+    </section>}
     {run.source !== 'WORK' && run.plan && <section className="panel studio-panel">
       <h3>기획안</h3>
       {run.state === 'APPROVE_PLAN' && edited ? <form className="studio-form" onSubmit={event => {
@@ -566,11 +648,19 @@ function RunView({ root, run, working, act }: {
       act('approve-publish', {publishAt:publishAt?.toISOString() ?? null, acknowledgeReview:acknowledged}, setPublishError);
     }}>
       <h3 className="span-all">{run.format === 'THUMBNAIL' ? '다운로드용 썸네일 확정' : 'Instagram 발행 승인'}</h3>
-      {run.format !== 'THUMBNAIL' && <label>예약 일시 (내 기기 시간)
-        <input type="datetime-local" required={workDraft} value={schedule} disabled={working}
-          aria-describedby={publishError ? 'publish-error' : undefined}
-          onChange={event => { setSchedule(event.target.value); setPublishError(''); }} />
-      </label>}
+      {run.format !== 'THUMBNAIL' && <>
+        <label>예약 일시 (내 기기 시간)
+          <input type="datetime-local" required={workDraft} value={schedule} disabled={working}
+            aria-describedby={publishError ? 'publish-error' : undefined}
+            onChange={event => { setSchedule(event.target.value); setPublishError(''); }} />
+        </label>
+        <div className="studio-actions span-all">
+          <small>도달 피크 시간 원클릭 선택:</small>
+          <button type="button" className="button subtle" onClick={() => setSchedule(nextPrimeSlot(8, 0))}>출근길 피크 (08:00)</button>
+          <button type="button" className="button subtle" onClick={() => setSchedule(nextPrimeSlot(12, 20))}>점심 피크 (12:20)</button>
+          <button type="button" className="button subtle" onClick={() => setSchedule(nextPrimeSlot(20, 30))}>야간 최고 피크 (20:30)</button>
+        </div>
+      </>}
       {run.state === 'REVIEW_REQUIRED' && <label className="checkbox span-all"><input type="checkbox" checked={acknowledged}
         onChange={event => setAcknowledged(event.target.checked)} />검수 결과를 직접 확인했습니다.</label>}
       {publishError && <p id="publish-error" className="notice span-all" role="alert">{publishError}</p>}

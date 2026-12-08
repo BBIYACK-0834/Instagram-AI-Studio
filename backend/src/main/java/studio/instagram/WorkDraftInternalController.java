@@ -11,30 +11,70 @@ import org.springframework.web.bind.annotation.*;
 class WorkDraftInternalController {
     private final WorkDrafts drafts;
     private final WorkInsights insights;
+    private final NaverBlog naverBlog;
 
-    WorkDraftInternalController(WorkDrafts drafts, WorkInsights insights) {
+    WorkDraftInternalController(WorkDrafts drafts, WorkInsights insights, NaverBlog naverBlog) {
         this.drafts = drafts;
         this.insights = insights;
+        this.naverBlog = naverBlog;
+    }
+
+    @PostMapping("/accounts")
+    Map<String, Object> accounts(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key) {
+        drafts.authenticate(key);
+        return Map.of("accounts", drafts.listPersonalAccounts());
+    }
+
+    @PostMapping("/growth-brief")
+    Map<String, Object> growthBrief(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+                                    @RequestBody JsonNode body) {
+        drafts.authenticate(key);
+        return drafts.growthBrief(body.path("account").asText(""));
     }
 
     @PostMapping("/check")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void check(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key, @RequestBody JsonNode body) {
         drafts.authenticate(key);
-        drafts.check(body.path("code").asText());
+        if (body.path("personal").asBoolean(false)) {
+            drafts.checkPersonal(body.path("account").asText(""));
+        } else {
+            drafts.check(body.path("code").asText());
+        }
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, UUID> save(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
-                          @RequestBody JsonNode body) {
+                           @RequestBody JsonNode body) {
         drafts.authenticate(key);
-        return Map.of("draftId", drafts.save(body.path("code").asText(), body));
+        UUID id = body.path("personal").asBoolean(false)
+                ? drafts.savePersonal(body.path("account").asText(""), body)
+                : drafts.save(body.path("code").asText(), body);
+        return Map.of("draftId", id);
+    }
+
+    @PostMapping("/naver-draft")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, UUID> saveNaverDraft(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+                                     @RequestBody JsonNode body) {
+        drafts.authenticate(key);
+        UUID owner = drafts.resolveOwner(body.path("code").asText(""), body.path("personal").asBoolean(false),
+                body.path("account").asText(""));
+        String image = body.hasNonNull("image") ? body.path("image").asText() : null;
+        String imageType = body.hasNonNull("imageType") ? body.path("imageType").asText() : null;
+        UUID id = naverBlog.draft(owner, new NaverBlog.Draft(
+                body.path("title").asText(""),
+                body.path("body").asText(""),
+                image,
+                imageType
+        ));
+        return Map.of("draftId", id);
     }
 
     @PostMapping("/prepare-publish")
     WorkDrafts.PublishPreview preview(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
-                                    @RequestBody JsonNode body) {
+                                      @RequestBody JsonNode body) {
         drafts.authenticate(key);
         return drafts.prepare(body.path("code").asText(), body.path("publishAt").asText());
     }
@@ -50,6 +90,10 @@ class WorkDraftInternalController {
     WorkInsights.MediaList media(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
                                  @RequestBody JsonNode body) {
         drafts.authenticate(key);
+        if (body.path("personal").asBoolean(false)) {
+            return insights.mediaPersonal(body.path("account").asText(""),
+                    body.path("cursor").asText(null), body.path("format").asText("all"));
+        }
         return insights.media(body.path("code").asText(), body.path("cursor").asText(null),
                 body.path("format").asText("all"));
     }
@@ -58,11 +102,14 @@ class WorkDraftInternalController {
     WorkInsights.Report insights(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
                                  @RequestBody JsonNode body) {
         drafts.authenticate(key);
+        if (body.path("personal").asBoolean(false)) {
+            return insights.reportPersonal(body.path("account").asText(""), body.path("mediaId").asText());
+        }
         return insights.report(body.path("code").asText(), body.path("mediaId").asText());
     }
 
     @ExceptionHandler(StudioError.class)
-    ResponseEntity<Map<String,String>> error(StudioError ex) {
+    ResponseEntity<Map<String, String>> error(StudioError ex) {
         return ResponseEntity.status(ex.status).cacheControl(CacheControl.noStore()).body(Map.of("error", ex.code));
     }
 }

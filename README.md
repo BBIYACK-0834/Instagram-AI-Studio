@@ -1,8 +1,250 @@
 # SNS 자동화 플랫폼
 
-React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 SNS 운영 서비스입니다. 인스타그램과 네이버 블로그는 별도 채널이며 처음 연결할 Instagram 계정은 **@yagi_bbi**입니다.
+React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 SNS 운영 서비스입니다. OpenAI API 키(토큰 과금) 없이 본인이 구독 중인 **ChatGPT Work(MCP)** 세션에서 콘텐츠를 만들고, Studio로 넘겨 **인스타그램 자동 발행**과 **네이버 블로그 초안·발행**을 처리합니다.
 
-## 사이트 실행 가이드
+---
+
+## 처음부터 따라하는 왕초보 실행 가이드 (초등학생도 따라하는 A to Z)
+
+컴퓨터 명령어를 처음 써보는 분도 **위에서 아래로 순서대로 복사·붙여넣기**만 하면 끝까지 실행할 수 있도록 모든 클릭 위치를 적었습니다.
+
+> **PowerShell(파워셸) 여는 법 (Windows)**
+> 키보드 왼쪽 아래 **윈도우 키(⊞)**를 누르고 `PowerShell`이라고 친 뒤 **Windows PowerShell**을 클릭합니다. ("관리자 권한"이라고 적힌 단계에서는 오른쪽의 **관리자로 실행**을 클릭하세요.)
+> 파워셸 창에서 복사한 명령어를 붙여넣을 때는 **마우스 오른쪽 클릭**(또는 `Ctrl + V`) 후 **Enter**를 누르면 됩니다.
+
+---
+
+### 1단계. 필수 프로그램 3개 설치하기 (최초 1회만)
+
+#### ① Git 설치 (코드 내려받는 프로그램)
+- **Windows**: PowerShell 창을 열고 아래 한 줄을 붙여넣고 Enter를 누릅니다. (설치할까요? 물으면 `Y` 입력 후 Enter)
+  ```powershell
+  winget install --id Git.Git -e --source winget
+  ```
+  *(만약 `winget` 오류가 나면 [Git 다운로드 페이지](https://git-scm.com/downloads/win)에서 **64-bit Git for Windows Setup**을 받아 `Next`만 계속 눌러 설치합니다.)*
+- **macOS**: 터미널을 열고 `git --version`을 치면 자동 설치 안내가 뜹니다.
+
+#### ② Docker Desktop 설치 및 켜기 (서버를 실행하는 프로그램)
+**Windows 기준**
+1. [Docker Desktop 공식 다운로드](https://docs.docker.com/desktop/setup/install/windows-install/)에서 파란색 **Download Docker Desktop for Windows - x86_64** 버튼을 눌러 파일을 받고 더블클릭합니다.
+2. 설치 화면에서 **Use WSL 2 instead of Hyper-V**에 체크된 그대로 `OK`를 누르고, 끝나면 **컴퓨터를 재부팅**합니다.
+3. 만약 "WSL 2 installation is incomplete" 같은 창이 뜨면, PowerShell을 **관리자로 실행**한 뒤 아래 두 줄을 차례대로 입력하고 다시 재부팅합니다.
+   ```powershell
+   wsl --install
+   wsl --update
+   ```
+4. 바탕화면의 **Docker Desktop(고래 그림)**을 더블클릭해 켭니다.
+   - 약관 동의 창이 뜨면 `Accept` 클릭 → 로그인 창이 뜨면 오른쪽 위나 아래의 `Continue without signing in`(로그인 없이 계속) 클릭 → 설문조사는 `Skip`을 누릅니다.
+5. Docker Desktop 창 **왼쪽 맨 아래 막대가 초록색(`Engine running`)**으로 바뀔 때까지 1분 정도 기다립니다.
+6. PowerShell 창을 새로 열고 아래 3줄을 붙여넣어 확인합니다. 마지막에 `linux`라는 글자가 나오면 성공입니다!
+   ```powershell
+   docker --version
+   docker compose version
+   docker info --format '{{.OSType}}'
+   ```
+
+**macOS 기준**
+1. [Docker Desktop for Mac](https://docs.docker.com/desktop/setup/install/mac-install/)에서 본인 맥 칩셋(Apple Silicon 또는 Intel)에 맞는 파일을 받아 응용 프로그램으로 옮긴 뒤 실행합니다.
+2. 왼쪽 아래가 **초록색(`Engine running`)**이 되면 터미널에서 `docker compose version`으로 확인합니다.
+
+#### ③ cloudflared 설치 (내 컴퓨터 서버를 외부 HTTPS 주소로 연결해 주는 프로그램)
+- **Windows**: PowerShell에 아래 한 줄을 붙여넣고 Enter를 누릅니다.
+  ```powershell
+  winget install --id Cloudflare.cloudflared
+  ```
+  설치가 끝나면 **지금 열려 있는 PowerShell 창을 X 눌러 닫고, 새 PowerShell 창을 다시 엽니다.** 그다음 아래 명령을 쳐서 버전 숫자가 나오는지 확인합니다.
+  ```powershell
+  cloudflared --version
+  ```
+- **macOS**: 터미널에서 `brew install cloudflared` 실행 후 `cloudflared --version`으로 확인합니다.
+
+---
+
+### 2단계. 코드 내려받기 & 비밀키(`.env`) 자동 생성하기
+
+새로 연 PowerShell(또는 터미널) 창에 아래 블록을 **통째로 복사해서 붙여넣고 Enter**를 누릅니다. 바탕화면에 `Instagram-AI-Studio` 폴더를 만들고 비밀키까지 자동으로 세팅합니다.
+
+**Windows PowerShell**
+```powershell
+cd "$HOME\Desktop"
+if (!(Test-Path "Instagram-AI-Studio")) {
+    git clone --branch integration/sns-naver https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
+}
+cd "Instagram-AI-Studio"
+
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+function New-Hex($len) {
+    $b = New-Object byte[] $len; $rng.GetBytes($b)
+    ([BitConverter]::ToString($b).Replace('-', '').ToLowerInvariant())
+}
+$keyBytes = New-Object byte[] 32; $rng.GetBytes($keyBytes)
+$content = Get-Content .env -Raw
+$dbPw = New-Hex 24
+$encKey = [Convert]::ToBase64String($keyBytes)
+$workerKey = New-Hex 24
+$mcpToken = New-Hex 24
+$rng.Dispose()
+
+$content = $content -replace '(?m)^DATABASE_PASSWORD=.*$', "DATABASE_PASSWORD=$dbPw"
+$content = $content -replace '(?m)^TOKEN_ENCRYPTION_KEY=.*$', "TOKEN_ENCRYPTION_KEY=$encKey"
+$content = $content -replace '(?m)^STUDIO_WORKER_KEY=.*$', "STUDIO_WORKER_KEY=$workerKey"
+$content = $content -replace '(?m)^STUDIO_MCP_PERSONAL_TOKEN=.*$', "STUDIO_MCP_PERSONAL_TOKEN=$mcpToken"
+Set-Content -Path .env -Value $content -NoNewline
+
+Write-Host ""
+Write-Host "=========================================================="
+Write-Host "아래 영어+숫자 한 줄(개인용 Bearer 토큰)을 복사해 메모장에 적어두세요!"
+Write-Host $mcpToken
+Write-Host "=========================================================="
+```
+
+**macOS / Linux**
+```bash
+cd ~/Desktop
+test -d Instagram-AI-Studio || git clone --branch integration/sns-naver https://github.com/BBIYACK-0834/Instagram-AI-Studio.git
+cd Instagram-AI-Studio
+
+test -f .env || cp .env.example .env
+DB_PW=$(openssl rand -hex 24)
+ENC_KEY=$(openssl rand -base64 32)
+WORKER_KEY=$(openssl rand -hex 24)
+MCP_TOKEN=$(openssl rand -hex 24)
+
+sed -i.bak \
+  -e "s|^DATABASE_PASSWORD=.*|DATABASE_PASSWORD=$DB_PW|" \
+  -e "s|^TOKEN_ENCRYPTION_KEY=.*|TOKEN_ENCRYPTION_KEY=$ENC_KEY|" \
+  -e "s|^STUDIO_WORKER_KEY=.*|STUDIO_WORKER_KEY=$WORKER_KEY|" \
+  -e "s|^STUDIO_MCP_PERSONAL_TOKEN=.*|STUDIO_MCP_PERSONAL_TOKEN=$MCP_TOKEN|" \
+  .env && rm -f .env.bak
+
+echo "=== 아래 개인용 Bearer 토큰을 복사해 메모장에 적어두세요! ==="
+echo "$MCP_TOKEN"
+```
+
+---
+
+### 3단계. Studio 서버 켜기
+
+방금 그 PowerShell(터미널) 창에서 이어서 아래 두 줄을 붙여넣고 Enter를 누릅니다. (처음 실행할 때는 프로그램을 조립하느라 **3~5분 정도** 걸립니다. 글자가 멈출 때까지 기다려 주세요.)
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+1. 표가 출력되면서 `db`, `backend`, `frontend`, `ai` 4줄의 상태(`STATUS`)에 모두 **`Up`**이라고 적혀 있으면 성공입니다.
+2. 인터넷 브라우저(크롬/엣지)를 열고 주소창에 `http://localhost:8080/api/health`를 입력합니다.
+3. 화면에 `{"status":"up"}` 글자가 보이면 내 컴퓨터에 서버가 완벽하게 켜진 것입니다! (안 뜨면 30초만 기다렸다가 새로고침해 보세요.)
+
+---
+
+### 4단계. 외부 HTTPS 주소 만들기 & 인스타그램 계정 연결하기
+
+#### ① 외부 접속용 HTTPS 주소 켜기 (`cloudflared`)
+1. **지금 열려 있는 창은 그대로 두고, PowerShell(터미널) 창을 하나 더 새로 엽니다.** (이제 창이 2개입니다.)
+2. **새로 연 2번 창**에 아래 한 줄을 입력하고 Enter를 누릅니다.
+   ```powershell
+   cloudflared tunnel --url http://127.0.0.1:8080
+   ```
+3. 5~10초 뒤 네모 박스 안에 **`https://영어단어들.trycloudflare.com`** 형태의 주소가 나타납니다.
+   - 이 주소를 마우스로 드래그해 복사한 뒤 메모장에 붙여넣어 두세요.
+   - **주의: 이 2번 창은 자동화를 쓰는 동안 절대 닫지 마세요!** (최소화만 해두세요.)
+
+#### ② 인스타그램 프로페셔널 계정 전환 & Meta 앱 번호 3개 받기 (최초 1회)
+1. 연결할 인스타그램 계정(예: `@yagi_bbi`)을 스마트폰 인스타 앱에서 **설정 → 계정 유형 및 도구 → 프로페셔널 계정으로 전환**(크리에이터 또는 비즈니스, **공개 계정**)으로 바꿉니다.
+2. PC 브라우저에서 [Meta 개발자 사이트](https://developers.facebook.com/) 접속 → 오른쪽 위 **Login** → **내 앱(My Apps) → 앱 만들기(Create App)** 클릭.
+3. 앱 이름(예: `SNS 스튜디오`) 입력 → 이용 사례에서 **Instagram에서 메시지 및 콘텐츠 관리** 선택 후 생성합니다.
+4. 왼쪽 메뉴 **이용 사례 → 맞춤 설정 → API setup with Unified login** 클릭:
+   - **Configure your app → Create new configuration** 클릭 → 권한에서 `instagram_basic`, `instagram_manage_insights`, `instagram_content_publish` 3개가 모두 포함되었는지 확인하고 생성합니다.
+   - **Redirect URL** 칸에 아까 복사한 주소 뒤에 `/api/oauth/instagram/callback`을 붙여서 입력하고 저장합니다.
+     - 예시: `https://영어단어들.trycloudflare.com/api/oauth/instagram/callback`
+   - 화면에 적힌 숫자인 **Configuration ID(구성 ID)**를 메모장에 적어둡니다.
+5. 같은 화면의 **Generate access tokens → Add account**에서 내 인스타 계정(`@yagi_bbi`)을 추가합니다.
+   - 그다음 PC에서 [인스타그램 웹](https://www.instagram.com/)에 로그인 → **설정 → 웹사이트 권한 → 앱 및 웹사이트 → 테스터 초대**에서 **수락**을 누릅니다.
+6. 다시 Meta 개발자 화면 왼쪽 메뉴 **앱 설정 → 기본(Basic)**을 눌러 **앱 ID(App ID)**와 **앱 시크릿 코드(App Secret - 보기 클릭)**를 복사해 메모장에 적어둡니다. (총 3개: 앱 ID, 구성 ID, 앱 시크릿)
+
+#### ③ 메모장으로 `.env` 열어서 번호 3개 넣기
+1. 아까 서버를 켰던 **1번 PowerShell 창**으로 돌아가서 아래 명령어로 `.env` 파일을 메모장으로 바로 엽니다.
+   - Windows: `notepad .env`
+   - macOS: `open -e .env`
+2. 메모장이 열리면 아래 항목들을 찾아서 방금 적어둔 내 값으로 바꾼 뒤 **저장(`Ctrl + S`)**하고 메모장을 닫습니다. (`영어단어들.trycloudflare.com`은 내 실제 주소로 바꾸세요!)
+   ```dotenv
+   COOKIE_SECURE=true
+   INSTAGRAM_UNIFIED_APP_ID=여기에_숫자_앱ID_붙여넣기
+   INSTAGRAM_UNIFIED_APP_SECRET=여기에_앱시크릿_붙여넣기
+   INSTAGRAM_UNIFIED_CONFIG_ID=여기에_숫자_구성ID_붙여넣기
+   INSTAGRAM_REDIRECT_URI=https://영어단어들.trycloudflare.com/api/oauth/instagram/callback
+   STUDIO_PUBLIC_ORIGIN=https://영어단어들.trycloudflare.com
+   STUDIO_PUBLISH_ENABLED=true
+   ```
+3. **1번 PowerShell 창**에서 아래 한 줄을 쳐서 변경된 설정을 서버에 적용합니다.
+   ```powershell
+   docker compose up -d
+   ```
+4. 브라우저 주소창에 `https://영어단어들.trycloudflare.com`을 입력해 접속한 뒤 **Instagram 연결 설정 → Instagram으로 로그인**을 눌러 `@yagi_bbi`를 승인하면 연결 끝!
+   - **2번째, 3번째 부계정(살림템·재테크 계정) 추가할 때**: 똑같이 프로페셔널 전환 + Meta 테스터 추가/수락 후, Studio 웹 화면의 **계정 설정 → 계정 추가 연결** 버튼만 누르면 여러 계정이 한 번에 등록됩니다!
+
+---
+
+### 5단계. ChatGPT Work에 내 서버 연결하기 (최초 1회)
+
+1. ChatGPT 웹 화면의 **Plugins(플러그인) → Add custom MCP server** 메뉴를 클릭합니다.
+2. 빈칸에 아래 두 가지만 입력하고 저장합니다.
+   - **Server URL**: `https://영어단어들.trycloudflare.com/mcp` *(맨 뒤에 `/mcp` 꼭 붙이기!)*
+   - **Authentication → Bearer Token**: 2단계에서 메모장에 적어둔 **개인용 Bearer 토큰** 한 줄 붙여넣기
+3. 연결이 끝나면 ChatGPT 채팅창에서 이 플러그인을 선택하고 **`@도움말`**이라고 입력해 보세요!
+   - 전체 자동화 기능 안내 표가 쫙 출력되면 100% 완벽하게 연결된 것입니다.
+
+---
+
+### 6단계. 매일 15분 돈 버는 실전 사용법 (초간단 3스텝)
+
+#### 스텝 1. 원클릭으로 인스타 + 네이버 블로그 글·그림 동시에 뽑기 (5분)
+1. 브라우저에서 내 Studio 주소(`https://영어단어들.trycloudflare.com`) 접속 → 위쪽에서 계정 선택 → **인스타그램 → AI 스튜디오 → 초안함** 클릭.
+2. 맨 위 **「수익화 원클릭 프롬프트 생성기」**에서:
+   - **분야**: `@yagi_bbi 캐릭터 공감툰` / `살림·자취 꿀템` / `재테크·지원금` 중 선택
+   - **네이버 블로그 동시 생성**: `제휴 수익형` 또는 `정보성 SEO` 선택
+   - **주제**: 원하는 상품/주제를 적거나, **아예 비워두기**(비워두면 오늘 한국 실시간 트렌드 + 내 계정 고성과 주제로 알아서 기획함)
+3. **프롬프트 원클릭 복사** 버튼을 누르고, ChatGPT Work 채팅창에 **붙여넣기(`Ctrl + V`) 후 Enter**만 누릅니다.
+4. ChatGPT가 알아서 트렌드 분석 → 과거 성과 분석 → 캐러셀 이미지 생성 → **인스타 초안함 + 네이버 블로그 초안함에 자동 저장**까지 끝내줍니다!
+
+#### 스텝 2. 내 코멘트 1줄 적고 황금 시간대에 인스타 예약 걸기 (5분)
+1. Studio **초안함**에서 **초안 새로고침 → 열기**를 누릅니다.
+2. 캡션 칸에 적힌 `[내 한 줄 코멘트/실사용 평]` 부분을 지우고 **내 진짜 말투로 1~2줄** 적은 뒤 **캡션 수정 저장**을 누릅니다. (AI 티를 없애고 구매·공유를 폭발시키는 핵심!)
+3. 바로 아래 **도달 피크 시간 원클릭 선택**에서 **`출근길 피크 (08:00)` / `점심 피크 (12:20)` / `야간 최고 피크 (20:30)`** 중 하나를 클릭하고 **최종 승인 및 예약**을 누르면 끝! (예약 시각에 서버가 알아서 인스타에 올려줍니다.)
+
+#### 스텝 3. 네이버 블로그 5초 만에 발행하기 (5분)
+1. Studio 위쪽 **네이버 블로그** 탭 클릭 → 방금 자동 저장된 글 옆의 **원고 확인 및 발행** 클릭.
+2. **네이버 블로그 글쓰기 열기** 클릭 → Studio 화면의 **제목 복사**, **본문 복사**, **이미지 저장** 버튼을 차례대로 눌러 네이버 글쓰기 창에 붙여넣고 발행하면 끝!
+   - *수익·저품질 방지 꿀팁*: 네이버 블로그는 **정보성 글 3개 올릴 때 제휴 링크(쿠팡/브랜드커넥트) 글 1개** 비율로 올리면 저품질 없이 검색 상위 노출과 수익이 동시에 쌓입니다.
+
+---
+
+### 컴퓨터 끄기 전 & 다음 날 다시 켤 때 (매일 쓰는 3줄 요약)
+
+**컴퓨터 끌 때** (2번 터널 창은 닫고, 1번 창에서 아래 실행 — 저장된 글과 계정은 절대 안 지워집니다!)
+```powershell
+cd "$HOME\Desktop\Instagram-AI-Studio"
+docker compose stop
+```
+
+**다음 날 컴퓨터 켜고 다시 시작할 때**
+1. **Docker Desktop(고래 아이콘)**을 켜서 초록불(`Engine running`) 확인
+2. **1번 PowerShell 창** 열고 서버 켜기:
+   ```powershell
+   cd "$HOME\Desktop\Instagram-AI-Studio"
+   docker compose up -d
+   ```
+3. **2번 PowerShell 창** 열고 외부 주소 켜기:
+   ```powershell
+   cloudflared tunnel --url http://127.0.0.1:8080
+   ```
+   *(주의: 무료 `cloudflared`는 껐다 켜면 `https://새단어들.trycloudflare.com`으로 주소가 바뀝니다. 주소가 바뀌었을 때는 `notepad .env`의 주소 2줄, Meta Redirect URL, ChatGPT Work의 `/mcp` 주소만 새 주소로 바꿔주고 `docker compose up -d`를 한 번 쳐주면 됩니다. 이게 귀찮아지면 아래 [GCP 단일 서버 실행](#gcp-단일-서버-실행)으로 24시간 고정 주소를 쓰면 됩니다!)*
+
+---
+
+## 사이트 실행 가이드 (상세 레퍼런스)
 
 Studio는 내 PC 또는 GitHub Codespaces에서 실행할 수 있습니다. 각 환경의 HTTPS 주소를 사용해 `@yagi_bbi` 계정을 연결합니다.
 

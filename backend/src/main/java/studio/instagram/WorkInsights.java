@@ -64,6 +64,31 @@ class WorkInsights {
         return media(target.owner(), target.account(), target.username(), cursor, format);
     }
 
+    MediaList mediaPersonal(String accountHint, String cursor, String format) {
+        Target target = primaryAccount(accountHint);
+        return media(target.owner(), target.account(), target.username(), cursor, format);
+    }
+
+    Report reportPersonal(String accountHint, String mediaId) {
+        Target target = primaryAccount(accountHint);
+        return report(target.owner(), target.account(), mediaId);
+    }
+
+    private Target primaryAccount(String accountHint) {
+        String hint = accountHint == null ? "" : accountHint.strip().replaceFirst("^@", "");
+        if (!hint.isEmpty()) {
+            return studio.db.query("""
+                    SELECT owner_id,instagram_id,username FROM instagram_accounts
+                    WHERE LOWER(username)=LOWER(?) OR instagram_id=? LIMIT 1
+                    """, (rs, row) -> new Target(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)), hint, hint)
+                    .stream().findFirst().orElseThrow(() -> new StudioError(HttpStatus.NOT_FOUND, "account_not_found"));
+        }
+        return studio.db.query("""
+                SELECT owner_id,instagram_id,username FROM instagram_accounts ORDER BY username ASC LIMIT 1
+                """, (rs, row) -> new Target(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)))
+                .stream().findFirst().orElseThrow(() -> new StudioError(HttpStatus.NOT_FOUND, "account_not_found"));
+    }
+
     MediaList media(UUID owner, String account, String username, String cursor, String format) {
         if (!List.of("all", "feed", "reels").contains(format)) throw ContentStudio.bad("invalid_media_filter");
         var page = data.media(owner, account, cursor);

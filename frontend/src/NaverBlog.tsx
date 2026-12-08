@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { CalendarClock, FileText, Link2, RefreshCw } from 'lucide-react';
+import { CalendarClock, Copy, Download, ExternalLink, FileText, Link2, RefreshCw } from 'lucide-react';
 import { api, errorMessage } from './api';
 
 type Connection = { blogId: string | null; seenAt: string | null };
@@ -117,6 +117,25 @@ export function NaverBlog() {
     }, '실행기 대기열에 등록했습니다. 네이버가 예약을 확인하면 상태가 바뀝니다.');
   }
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage(label + ' 복사했습니다.');
+      setError('');
+    } catch {
+      setError('클립보드 복사에 실패했습니다. 직접 선택해 복사해 주세요.');
+    }
+  }
+
+  function downloadPreviewImage(draft: Draft) {
+    if (!draft.image || !draft.imageType) return;
+    const ext = draft.imageType === 'image/png' ? 'png' : 'jpg';
+    const link = document.createElement('a');
+    link.href = 'data:' + draft.imageType + ';base64,' + draft.image;
+    link.download = 'naver-blog-image.' + ext;
+    link.click();
+  }
+
   const selectedPost = posts.find(post => post.id === selected);
   return <div className="studio-stack">
     {error && <p className="notice" role="alert">{error}</p>}
@@ -153,25 +172,46 @@ export function NaverBlog() {
       <ul className="naver-posts">{posts.map(post => <li key={post.id}>
         <div><b>{post.title}</b><p className="naver-muted">{states[post.state]}{post.publishAt && ' · ' + displayDate(post.publishAt) + ' KST'}{post.hasImage && ' · 이미지 1장'}</p>
           {post.errorCode && <p className="naver-muted">{errors[post.errorCode] ?? post.errorCode}</p>}</div>
-        {['DRAFT','FAILED'].includes(post.state) && <button className="button subtle" type="button" disabled={working || !connection?.blogId}
+        {['DRAFT','FAILED'].includes(post.state) && <button className="button subtle" type="button" disabled={working}
           onClick={() => void perform(async () => {
             setPreview(await api<Draft>('/naver/posts/' + post.id));
             setSelected(post.id); setTime('');
-          })}>원고 확인 및 예약</button>}
+          })}>원고 확인 및 발행</button>}
         {post.state === 'QUEUED' && <button className="button subtle" type="button" disabled={working}
           onClick={() => void perform(() => api('/naver/posts/' + post.id + '/cancel', {method:'POST'}))}>대기 취소</button>}
       </li>)}</ul>
       {selectedPost && preview && <form className="naver-approval" onSubmit={approve}>
-        <p><b>{preview.title}</b> · {connection?.blogId}</p>
+        <p><b>{preview.title}</b>{connection?.blogId && ' · ' + connection.blogId}</p>
         <div className="naver-preview">
           <p>{preview.body}</p>
           {preview.image && (preview.imageType === 'image/jpeg' || preview.imageType === 'image/png')
             && <img alt="원고에 첨부한 이미지" src={'data:' + preview.imageType + ';base64,' + preview.image} />}
         </div>
-        <label>예약 시각 · 한국 시간, 10분 단위<input value={time} onChange={event => setTime(event.target.value)}
-          type="datetime-local" required step={600} /></label>
-        <div className="naver-actions"><button className="button primary" type="submit" disabled={working}>예약 등록 승인</button>
-          <button type="button" className="button subtle" onClick={() => { setSelected(undefined); setPreview(undefined); }}>닫기</button></div>
+        <div className="naver-actions">
+          <button type="button" className="button subtle" onClick={() => void copyText(preview.title, '제목을')}>
+            <Copy size={15} /> 제목 복사
+          </button>
+          <button type="button" className="button subtle" onClick={() => void copyText(preview.body, '본문을')}>
+            <Copy size={15} /> 본문 복사
+          </button>
+          {preview.image && (preview.imageType === 'image/jpeg' || preview.imageType === 'image/png') && (
+            <button type="button" className="button subtle" onClick={() => downloadPreviewImage(preview)}>
+              <Download size={15} /> 이미지 저장
+            </button>
+          )}
+          <a className="button subtle" href="https://blog.naver.com/GoBlogWrite.naver" target="_blank" rel="noreferrer">
+            <ExternalLink size={15} /> 네이버 블로그 글쓰기 열기
+          </a>
+        </div>
+        {connection?.blogId ? <>
+          <label>예약 시각 · 한국 시간, 10분 단위<input value={time} onChange={event => setTime(event.target.value)}
+            type="datetime-local" required step={600} /></label>
+          <div className="naver-actions"><button className="button primary" type="submit" disabled={working}>예약 등록 승인</button>
+            <button type="button" className="button subtle" onClick={() => { setSelected(undefined); setPreview(undefined); }}>닫기</button></div>
+        </> : <div className="naver-actions">
+          <p className="naver-muted">실행기 없이 위 버튼으로 복사해 직접 등록하거나, 위에서 Playwright 실행기를 연결해 예약 등록할 수 있습니다.</p>
+          <button type="button" className="button subtle" onClick={() => { setSelected(undefined); setPreview(undefined); }}>닫기</button>
+        </div>}
       </form>}
     </section>
   </div>;

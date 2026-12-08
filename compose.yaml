@@ -54,6 +54,7 @@ services:
     restart: unless-stopped
     environment:
       STUDIO_WORKER_KEY: ${STUDIO_WORKER_KEY:-}
+      STUDIO_MCP_PERSONAL_TOKEN: ${STUDIO_MCP_PERSONAL_TOKEN:-}
       STUDIO_WORK_FILE_HOSTS: ${STUDIO_WORK_FILE_HOSTS:-}
       STUDIO_GCS_BUCKET: ${STUDIO_GCS_BUCKET:-}
     volumes:

@@ -273,6 +273,17 @@ class ContentStudio {
                     if (settings.path("paused").asBoolean()) throw new StudioError(HttpStatus.CONFLICT, "publishing_paused");
                     queuePublication(id, current, now(), "publish_now_requested");
                 }
+                case "update-caption" -> {
+                    requireState(current, "WORK_DRAFT");
+                    String caption = body.path("caption").asText();
+                    if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200) {
+                        throw bad("invalid_work_caption");
+                    }
+                    ObjectNode existing = (ObjectNode) read(run.get("plan"));
+                    existing.put("caption", caption);
+                    db.update("UPDATE studio_runs SET plan=?::jsonb WHERE id=? AND state='WORK_DRAFT'",
+                            existing.toString(), id);
+                }
                 case "retry" -> {
                     requireState(current, "FAILED");
                     String stage = (String) run.get("retry_stage");

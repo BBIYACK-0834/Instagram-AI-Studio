@@ -1,4 +1,5 @@
 import base64
+from contextvars import ContextVar
 import io
 import json
 import os
@@ -35,6 +36,7 @@ WORK_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "HEIF", "GIF", "BMP", "TIFF
 APP_URI = "ui://studio/work-publish.html"
 APP_MIME = "text/html;profile=mcp-app"
 register_heif_opener(thumbnails=False, depth_images=False)
+personal_authorized: ContextVar[bool] = ContextVar("personal_authorized", default=False)
 server = Server("삐야기 Studio 초안함")
 
 
@@ -77,6 +79,9 @@ def studio(path: str, body: dict) -> dict:
             "instagram_rate_limited": "Instagram API 요청 한도에 도달했습니다. 잠시 후 다시 조회해 주세요.",
             "media_not_owned": "연결된 Instagram 계정의 콘텐츠만 조회할 수 있습니다.",
             "media_type_unsupported": "이 콘텐츠 유형은 Instagram 인사이트 조회를 지원하지 않습니다.",
+            "account_not_found": "Studio에 먼저 Instagram 계정을 연결해 주세요.",
+            "invalid_naver_draft": "네이버 블로그 제목은 100자 이내(줄바꿈 불가), 본문은 24,000자 이내여야 합니다.",
+            "invalid_naver_image": "네이버 블로그 이미지는 4MiB 이하의 PNG 또는 JPEG여야 합니다.",
         }
         if error_code in errors:
             raise TransferError(errors[error_code]) from None
@@ -158,6 +163,15 @@ def as_jpeg(raw: bytes) -> bytes:
 @server.list_tools()
 async def tools() -> list[types.Tool]:
     return [types.Tool(
+        name="studio_help",
+        title="@도움말 · Studio 자동화 기능 안내 표",
+        description=("사용자가 '@도움말', '도움말', '기능 알려줘' 등을 입력하면 반드시 이 도구를 호출하고, "
+                     "반환된 마크다운 기능 설명 표와 사용 예시를 생략 없이 그대로 화면에 출력하세요."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
         name="save_studio_image_draft",
         title="삐야기 Studio에 이미지 초안 저장",
         description=("사용자가 선택한 이미지 1~10장과 캡션을 Studio 초안함에 저장합니다. "
@@ -170,9 +184,10 @@ async def tools() -> list[types.Tool]:
                    for page, field in enumerate(IMAGE_FIELDS, start=1)},
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200},
                 "title": {"type": "string", "maxLength": 150},
+                "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 사용합니다."},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
-            "required": ["image", "caption", "draft_code"],
+            "required": ["image", "caption"],
             "additionalProperties": False,
         },
         outputSchema={
@@ -184,6 +199,31 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
         securitySchemes=[{"type": "noauth"}],
         _meta={"openai/fileParams": list(IMAGE_FIELDS), "securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="save_naver_blog_draft",
+        title="네이버 블로그 초안 저장",
+        description=("네이버 블로그 원고(제목, 본문, 선택 이미지 1장)를 Studio 네이버 블로그 초안함에 저장합니다. "
+                     "개인용 Bearer 토큰이 설정된 경우 draft_code 없이 바로 저장할 수 있습니다."),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "minLength": 1, "maxLength": 100},
+                "body": {"type": "string", "minLength": 1, "maxLength": 24000},
+                "image": dict(ATTACHMENT_SCHEMA, description="본문 끝에 첨부할 선택 이미지 1장"),
+                "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+            },
+            "required": ["title", "body"],
+            "additionalProperties": False,
+        },
+        outputSchema={
+            "type": "object",
+            "properties": {"draftId": {"type": "string"}, "status": {"const": "NAVER_DRAFT"}},
+            "required": ["draftId", "status"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"openai/fileParams": ["image"], "securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
         name="prepare_studio_image_publish",
         title="Instagram 게시 승인 카드 열기",
@@ -215,12 +255,140 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
         _meta={"ui": {"visibility": ["app"]}, "openai/visibility": "private", "openai/widgetAccessible": True,
                "securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="list_studio_accounts",
+        title="연결된 Instagram 계정 목록 조회",
+        description="Studio에 연결된 모든 Instagram 계정의 아이디(username) 목록을 조회합니다. 여러 계정을 관리할 때 대상 계정을 확인하는 데 사용합니다.",
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_writing_guidelines",
+        title="인스타·네이버 블로그 최적화 작성 가이드 조회",
+        description=("선택한 분야(캐릭터 공감툰 / 살림·자취템 / 재테크·직장인 꿀팁)와 채널(인스타 / 네이버 블로그)에 맞춘 "
+                     "2026 알고리즘 최적화 구조, 후킹 공식, 슬라이드 구성, CTA, 네이버 SEO 및 대가성 고지문 규칙을 반환합니다. "
+                     "콘텐츠를 작성하기 전에 먼저 호출해 기준을 확인하세요."),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "niche": {
+                    "type": "string",
+                    "enum": ["character_toon", "living_item", "finance_tip"],
+                    "description": "character_toon(@yagi_bbi 캐릭터 공감툰), living_item(살림·자취템 제휴), finance_tip(재테크·지원금·직장인 꿀팁)",
+                },
+                "channel": {
+                    "type": "string",
+                    "enum": ["instagram", "naver_blog", "both"],
+                    "description": "작성할 채널 (기본값: both)",
+                },
+                "naver_mode": {
+                    "type": "string",
+                    "enum": ["info", "affiliate", "sponsored"],
+                    "description": "네이버 블로그 유형: info(정보성), affiliate(제휴/쿠팡·브랜드커넥트), sponsored(협찬/체험단)",
+                },
+            },
+            "required": ["niche"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_korean_trends",
+        title="실시간 한국 인기 검색 트렌드 조회",
+        description=("현재 한국(KR) Google 실시간 인기 검색 트렌드 키워드 목록을 가져옵니다. "
+                     "사람들의 관심이 집중된 시의성 있는 주제를 니치(공감툰·살림템·재테크)와 결합해 노출과 도달을 극대화할 때 사용합니다."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_account_growth_brief",
+        title="계정별 성과·레퍼런스·중복방지 브리프 조회",
+        description=("대상 Instagram 계정의 브랜드 타깃 설정, 저장된 경쟁/참고 레퍼런스, 최근 게시물 주제(중복 방지용), "
+                     "그리고 게시 후 수집된 성과 점수(저장·공유·도달)를 한 번에 조회합니다. "
+                     "새 콘텐츠를 기획하기 전에 호출하여 성과가 높았던 포맷을 복제하고 중복 주제를 피하세요."),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 조회합니다."},
+            },
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
     ), read_tool(
         "list_studio_instagram_media", "Instagram 게시물·릴스 목록 조회",
         "Studio에 연결된 계정의 기존 게시물·릴스를 조회합니다. ID, 캡션, 게시일, Instagram 원본과 "
         "이미지 미리보기 링크를 반환합니다. format은 페이지 안에서 필터링합니다. "
         "빈 페이지여도 nextCursor가 있으면 다음 페이지를 조회할 수 있습니다.",
         {"format": {"enum": ["all", "feed", "reels"]}, "cursor": {"type": "string", "maxLength": 2048}},
+    ), types.Tool(
+        name="list_studio_accounts",
+        title="연결된 Instagram 계정 목록 조회",
+        description="Studio에 연결된 모든 Instagram 계정의 아이디(username) 목록을 조회합니다. 여러 계정을 관리할 때 대상 계정을 확인하는 데 사용합니다.",
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_writing_guidelines",
+        title="인스타·네이버 블로그 최적화 작성 가이드 조회",
+        description=("선택한 분야(캐릭터 공감툰 / 살림·자취템 / 재테크·직장인 꿀팁)와 채널(인스타 / 네이버 블로그)에 맞춘 "
+                     "2026 알고리즘 최적화 구조, 후킹 공식, 슬라이드 구성, CTA, 네이버 SEO 및 대가성 고지문 규칙을 반환합니다. "
+                     "콘텐츠를 작성하기 전에 먼저 호출해 기준을 확인하세요."),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "niche": {
+                    "type": "string",
+                    "enum": ["character_toon", "living_item", "finance_tip"],
+                    "description": "character_toon(@yagi_bbi 캐릭터 공감툰), living_item(살림·자취템 제휴), finance_tip(재테크·지원금·직장인 꿀팁)",
+                },
+                "channel": {
+                    "type": "string",
+                    "enum": ["instagram", "naver_blog", "both"],
+                    "description": "작성할 채널 (기본값: both)",
+                },
+                "naver_mode": {
+                    "type": "string",
+                    "enum": ["info", "affiliate", "sponsored"],
+                    "description": "네이버 블로그 유형: info(정보성), affiliate(제휴/쿠팡·브랜드커넥트), sponsored(협찬/체험단)",
+                },
+            },
+            "required": ["niche"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_korean_trends",
+        title="실시간 한국 인기 검색 트렌드 조회",
+        description=("현재 한국(KR) Google 실시간 인기 검색 트렌드 키워드 목록을 가져옵니다. "
+                     "사람들의 관심이 집중된 시의성 있는 주제를 니치(공감툰·살림템·재테크)와 결합해 노출과 도달을 극대화할 때 사용합니다."),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_account_growth_brief",
+        title="계정별 성과·레퍼런스·중복방지 브리프 조회",
+        description=("대상 Instagram 계정의 브랜드 타깃 설정, 저장된 경쟁/참고 레퍼런스, 최근 게시물 주제(중복 방지용), "
+                     "그리고 게시 후 수집된 성과 점수(저장·공유·도달)를 한 번에 조회합니다. "
+                     "새 콘텐츠를 기획하기 전에 호출하여 성과가 높았던 포맷을 복제하고 중복 주제를 피하세요."),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 조회합니다."},
+            },
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
     ), read_tool(
         "get_studio_instagram_insights", "Instagram 게시물 성과 조회",
         "목록에서 반환된 Instagram 게시물 ID의 현재 성과와 Studio가 실제 저장한 1시간·24시간·72시간·7일 "
@@ -235,8 +403,9 @@ def read_tool(name: str, title: str, description: str, fields: dict, required: t
         name=name, title=title, description=description,
         inputSchema={"type": "object", "properties": {
             "read_code": {"type": "string", "pattern": "^wir_[A-Za-z0-9_-]{32}$"},
+            "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 사용합니다."},
             **fields,
-        }, "required": ["read_code", *required], "additionalProperties": False},
+        }, "required": [*required], "additionalProperties": False},
         annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
@@ -246,6 +415,60 @@ def read_tool(name: str, title: str, description: str, fields: dict, required: t
 def object_schema(fields: dict) -> dict:
     return {"type": "object", "properties": {key: {"type": value} for key, value in fields.items()},
             "required": list(fields), "additionalProperties": False}
+
+
+HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도움말`)
+
+#### 1. 전체 자동화 도구 기능 표
+| 구분 | 도구 이름 | 핵심 기능 설명 | 채팅창 명령 예시 |
+| :--- | :--- | :--- | :--- |
+| **안내** | `studio_help` | `@도움말` 입력 시 전체 기능 및 사용법 표 출력 | `@도움말` |
+| **계정 관리** | `list_studio_accounts` | 연결된 멀티 인스타그램 계정 목록 조회 | `"연결된 인스타 계정 목록 보여줘"` |
+| **데이터·성과** | `get_account_growth_brief` | 계정별 타깃·참고 자료·최근 중복 방지·**고성과(저장/공유) 게시물 분석** | `"@yagi_bbi 성장 브리프 조회해 줘"` |
+| **실시간 트렌드** | `get_korean_trends` | 현재 한국 Google 실시간 인기 검색어 TOP 20 조회 | `"오늘 한국 실시간 트렌드 뭐야?"` |
+| **알고리즘 최적화** | `get_writing_guidelines` | 3대 수익 분야별 인스타 후킹·슬라이드 구성·네이버 SEO·대가성 문구 조회 | `"살림템 제휴 모드 작성 가이드 불러와 줘"` |
+| **인스타 저장** | `save_studio_image_draft` | 이미지(1~10장 캐러셀) + 캡션을 지정한 인스타 계정 초안함에 저장 | `"방금 만든 이미지들 @yagi_bbi 초안함에 저장해 줘"` |
+| **네이버 저장** | `save_naver_blog_draft` | 제목 + 본문 + 선택 이미지 1장을 네이버 블로그 초안함에 저장 | `"이 원고 네이버 블로그 초안함에 저장해 줘"` |
+| **인스타 조회** | `list_studio_instagram_media` | 특정 계정의 기존 게시물·릴스 목록 및 링크 조회 | `"@yagi_bbi 최근 게시물 5개 보여줘"` |
+| **성과 상세** | `get_studio_instagram_insights` | 특정 게시물의 도달·저장·공유·시간대별 스냅샷 성과 조회 | `"첫 번째 게시물 인사이트 상세 조회해 줘"` |
+| **게시 승인 카드** | `prepare_studio_image_publish` | 승인용 코드 사용 시 채팅 내 게시/예약 최종 승인 카드 열기 | `"내일 저녁 8시 30분 예약 승인 카드 열어줘"` |
+
+---
+
+#### 2. 지원하는 3대 수익화 분야 (`niche`) & 네이버 모드 (`naver_mode`)
+| 파라미터 | 값 | 용도 및 수익화 전략 |
+| :--- | :--- | :--- |
+| `niche` | `character_toon` | **`@yagi_bbi` 캐릭터 공감툰** — DM 공유·댓글 폭발 및 팬덤 구축 |
+| `niche` | `living_item` | **살림·자취 꿀템** — 쿠팡 파트너스 / 네이버 브랜드커넥트 제휴 전환 |
+| `niche` | `finance_tip` | **재테크·지원금·직장인 꿀팁** — 압도적 저장률 + 네이버 검색 유입 |
+| `naver_mode` | `info` / `affiliate` / `sponsored` | **정보성 SEO(저품질 방지)** / **제휴 수익형(대가성 문구 포함)** / **협찬·체험단** |
+
+---
+
+#### 3. 한 줄로 끝내는 실전 수익화 명령어
+> `"@yagi_bbi 성장 브리프랑 오늘 한국 트렌드, character_toon 가이드라인 먼저 조회해서 가장 반응 터질 공감툰 5장 만들고 인스타+네이버(info 모드) 초안함에 동시에 저장해 줘."`
+"""
+
+
+@server.list_prompts()
+async def list_prompts() -> list[types.Prompt]:
+    return [types.Prompt(
+        name="도움말",
+        description="@도움말 — Studio 인스타·네이버 수익화 자동화 전체 기능 표 안내",
+    )]
+
+
+@server.get_prompt()
+async def get_prompt(name: str, arguments: dict[str, str] | None = None) -> types.GetPromptResult:
+    if name not in ("도움말", "@도움말", "help"):
+        raise ValueError("Unknown prompt")
+    return types.GetPromptResult(
+        description="삐야기 Studio MCP 기능 안내 표",
+        messages=[types.PromptMessage(
+            role="user",
+            content=types.TextContent(type="text", text="@도움말 — studio_help 도구를 호출해 전체 기능 표를 그대로 보여 줘."),
+        )],
+    )
 
 
 @server.list_resources()
@@ -282,31 +505,233 @@ def encode_attachment(url: str) -> str:
     return base64.b64encode(as_jpeg(download(url))).decode()
 
 
-def save_image(arguments: dict) -> dict:
-    code = arguments["draft_code"]
-    studio("/check", {"code": code})
+def resolve_auth(code: str | None, personal: bool, missing_msg: str, account: str = "") -> dict:
+    if code:
+        return {"code": code, "personal": False, "account": ""}
+    if personal:
+        return {"code": "", "personal": True, "account": account or ""}
+    raise TransferError(missing_msg)
+
+
+def save_image(arguments: dict, personal: bool) -> dict:
+    auth = resolve_auth(arguments.get("draft_code"), personal,
+                        "전송 코드(draft_code) 또는 개인용 Bearer 토큰이 필요합니다.",
+                        arguments.get("account", ""))
+    studio("/check", auth)
     urls = [arguments[field]["download_url"] for field in IMAGE_FIELDS if field in arguments]
     with ThreadPoolExecutor(max_workers=4) as pool:
         jpegs = list(pool.map(encode_attachment, urls))
     saved = studio("", {
-        "code": code, "caption": arguments["caption"], "title": arguments.get("title", ""), "jpegs": jpegs,
+        **auth, "caption": arguments["caption"], "title": arguments.get("title", ""), "jpegs": jpegs,
     })
     return {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
 
 
+def save_naver_draft(arguments: dict, personal: bool) -> dict:
+    auth = resolve_auth(arguments.get("draft_code"), personal,
+                        "전송 코드(draft_code) 또는 개인용 Bearer 토큰이 필요합니다.")
+    payload = {
+        **auth,
+        "title": arguments["title"],
+        "body": arguments["body"],
+        "image": None,
+        "imageType": None,
+    }
+    if "image" in arguments and arguments["image"]:
+        payload["image"] = encode_attachment(arguments["image"]["download_url"])
+        payload["imageType"] = "image/jpeg"
+    saved = studio("/naver-draft", payload)
+    return {"draftId": str(UUID(saved["draftId"])), "status": "NAVER_DRAFT"}
+
+
+NICHE_GUIDELINES = {
+    "character_toon": {
+        "name": "@yagi_bbi 캐릭터 공감툰 (팬덤·DM 공유형)",
+        "target_signal": "DM 공유(친구 태그/전송) + 댓글 공감",
+        "instagram": {
+            "format": "4~6장 캐러셀 (4:5 비율 권장, 캐릭터 일관성 유지)",
+            "hook_examples": [
+                "퇴근하고 침대에 누웠는데 갑자기 떠오른 것...",
+                "이거 나만 그런 거 아니지? (특정 상황 공감)",
+                "월요일 아침 내 머릿속 실시간 중계",
+            ],
+            "slide_structure": [
+                "1장: 공감 100% 상황 + 시선 끄는 캐릭터 표정 (짧은 제목)",
+                "2~4장: 구체적인 에피소드 전개 (한 컷당 대사 20자 이내)",
+                "5장: 반전 또는 뼈 때리는 결론",
+                "6장: DM 공유 유도 CTA ('이거 완전 걔잖아 → 친구에게 보내기') + (선택) 자연스러운 추천템/링크 안내",
+            ],
+            "human_touch": "마지막 캡션에 실제 오늘 겪은 1줄 경험담을 추가할 수 있게 [내 한 줄 코멘트] 자리를 남겨 둘 것.",
+        },
+    },
+    "living_item": {
+        "name": "살림템 · 자취 꿀템 (제휴·전환형)",
+        "target_signal": "저장(나중에 사려고 저장) + DM 공유 + 프로필 링크 클릭",
+        "instagram": {
+            "format": "5~7장 캐러셀 (비교표·체크리스트·전후 대비)",
+            "hook_examples": [
+                "자취 3년 차가 돈 버리고 정착한 5천 원 이하 꿀템 TOP 4",
+                "이거 알기 전까지 왜 손으로 닦았지? 삶의 질 수직상승템",
+                "다이소 vs 쿠팡 솔직 비교 (내돈내산 정착템만)",
+            ],
+            "slide_structure": [
+                "1장: 가격대/효과가 숫자로 보이는 강력한 후킹 제목",
+                "2~5장: 아이템별 핵심 장점 1개 + 솔직한 단점 1개 (광고 티 제거)",
+                "6장: 추천 대상 한눈에 비교표",
+                "7장: 저장 유도 + 프로필 링크/댓글 키워드 CTA ('저장해 두고 장볼 때 꺼내 보세요')",
+            ],
+            "human_touch": "발행 전 직접 찍은 실사 1장 또는 실제 사용 한 줄 평을 넣을 [실사용 한 줄 평] 자리를 반드시 표시할 것.",
+        },
+    },
+    "finance_tip": {
+        "name": "재테크 · 정부지원금 · 직장인 꿀팁 (저장·SEO형)",
+        "target_signal": "압도적 저장률 + 네이버 검색 유입",
+        "instagram": {
+            "format": "5~8장 캐러셀 (깔끔한 타이포그래피·체크리스트)",
+            "hook_examples": [
+                "모르면 그대로 날리는 이번 달 직장인·청년 지원금 3가지",
+                "월급 250만 원, 딱 10분 투자해서 통장 쪼개는 법",
+                "신청 마감 임박! 대상자 체크리스트 1분 확인",
+            ],
+            "slide_structure": [
+                "1장: 손실 회피 또는 구체적 금액/기한이 들어간 후킹 제목",
+                "2~4장: 자격 조건·혜택 금액·신청 방법 (번호 매겨서 핵심만)",
+                "5~6장: 자주 틀리는 주의사항 & 탈락 방지 팁",
+                "7장: 저장 유도 CTA ('까먹기 전에 저장해 두고 주말에 신청하세요')",
+            ],
+            "human_touch": "날짜·금액·공식 신청처는 반드시 최신 사실만 기재하고, 검증 안 된 수치는 추정하지 말 것.",
+        },
+    },
+}
+
+NAVER_MODES = {
+    "info": {
+        "rule": "정보성 SEO 글 (제휴 링크 없이 신뢰·체류시간 확보용, 제휴 글 1건당 정보성 글 3~4건 비율 권장)",
+        "disclosure": None,
+    },
+    "affiliate": {
+        "rule": "제휴 리뷰/비교 글 (장단점 균형 + 추천 대상 명확화, 과도한 링크 도배 금지)",
+        "disclosure": "※ 이 포스팅은 쿠팡 파트너스(또는 네이버 브랜드커넥트) 활동의 일환으로, 이에 따른 일정액의 수수료를 제공받습니다.",
+    },
+    "sponsored": {
+        "rule": "협찬/체험단 글 (광고주 필수 키워드·해시태그 자연스럽게 반영, 실사 삽입 위치 [사진] 표시)",
+        "disclosure": "※ 본 포스팅은 업체로부터 제품(또는 소정의 원고료)을 제공받아 솔직하게 작성하였습니다.",
+    },
+}
+
+
+def build_guidelines(niche: str, channel: str, naver_mode: str) -> dict:
+    info = NICHE_GUIDELINES[niche]
+    result = {
+        "niche": niche,
+        "name": info["name"],
+        "targetSignal": info["target_signal"],
+        "channel": channel,
+    }
+    if channel in ("instagram", "both"):
+        result["instagram"] = {
+            **info["instagram"],
+            "caption_rules": [
+                "첫 2줄 안에 핵심 요약 또는 공감 질문 배치",
+                "문단은 2~3줄마다 줄바꿈하여 모바일 가독성 확보",
+                "해시태그는 대형+중형+니치 조합으로 5~8개만 깔끔하게 배치",
+            ],
+        }
+    if channel in ("naver_blog", "both"):
+        mode_info = NAVER_MODES[naver_mode]
+        result["naver_blog"] = {
+            "mode": naver_mode,
+            "mode_rule": mode_info["rule"],
+            "seo_structure": [
+                "제목(100자 이내): 핵심 검색 키워드를 앞쪽에 배치 + 숫자/대상 명시 (줄바꿈 금지)",
+                "도입부(3~4줄): 독자의 고민 공감 + 이 글에서 얻을 핵심 결론 미리 제시",
+                "본문(소제목 3~4개): 비교·단계별 정리·체크리스트 구성, 문단은 2~3줄로 짧게 끊기",
+                "마무리: 핵심 요약 3줄 + 질문으로 댓글 유도",
+            ],
+            "disclosure": mode_info["disclosure"],
+            "anti_low_quality": "AI 특유의 번역체·추상적 미사여구를 피하고, 구체적인 수치·상황·솔직한 단점을 포함할 것.",
+        }
+    return result
+
+
+def fetch_korean_trends() -> dict:
+    from xml.etree import ElementTree
+    from urllib.parse import urlencode
+    try:
+        with urlopen("https://trends.google.com/trending/rss?geo=KR", timeout=12) as response:
+            tree = ElementTree.fromstring(response.read(1_000_000))
+        items = []
+        for node in tree.findall("./channel/item")[:20]:
+            title = (node.findtext("title") or "").strip()
+            traffic = (node.findtext("{https://trends.google.com/trending/rss}approx_traffic") or "").strip()
+            date = node.findtext("pubDate") or ""
+            if title:
+                items.append({
+                    "keyword": title[:160],
+                    "approxTraffic": traffic,
+                    "pubDate": date[:100],
+                    "trendsUrl": "https://trends.google.com/trending?" + urlencode({"geo": "KR"}),
+                })
+        return {"items": items}
+    except (URLError, TimeoutError, ElementTree.ParseError):
+        raise TransferError("한국 실시간 검색 트렌드를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.") from None
+
+
 @server.call_tool()
 async def call_tool(name: str, arguments: dict):
+    personal = personal_authorized.get()
     try:
+        if name == "studio_help":
+            return types.CallToolResult(
+                structuredContent={"keyword": "@도움말", "guideMarkdown": HELP_MARKDOWN},
+                content=[types.TextContent(type="text", text=HELP_MARKDOWN)],
+            )
+        if name == "get_korean_trends":
+            trends = await anyio.to_thread.run_sync(fetch_korean_trends)
+            keywords = ", ".join(item["keyword"] for item in trends["items"][:10]) or "없음"
+            return types.CallToolResult(structuredContent=trends, content=[
+                types.TextContent(type="text", text=f"현재 한국 주요 검색 트렌드: {keywords}")
+            ])
+        if name == "get_account_growth_brief":
+            if not personal:
+                raise TransferError("성장 브리프 조회는 개인용 Bearer 토큰이 설정된 경우에만 사용할 수 있습니다.")
+            brief = await anyio.to_thread.run_sync(studio, "/growth-brief", {"account": arguments.get("account", "")})
+            return types.CallToolResult(structuredContent=brief, content=[
+                types.TextContent(type="text", text=f"@{brief.get('account', '')} 계정의 타깃·레퍼런스·최근 게시물 성과 브리프입니다.")
+            ])
+        if name == "get_writing_guidelines":
+            guide = build_guidelines(
+                arguments["niche"],
+                arguments.get("channel", "both"),
+                arguments.get("naver_mode", "info"),
+            )
+            return types.CallToolResult(structuredContent=guide, content=[
+                types.TextContent(type="text", text=f"{guide['name']} 최적화 작성 가이드라인입니다. 이 기준에 맞춰 작성한 뒤 초안 저장 도구를 호출하세요.")
+            ])
+        if name == "list_studio_accounts":
+            if not personal:
+                raise TransferError("계정 목록 조회는 개인용 Bearer 토큰이 설정된 경우에만 사용할 수 있습니다.")
+            data = await anyio.to_thread.run_sync(studio, "/accounts", {})
+            names = ", ".join("@" + item["username"] for item in data.get("accounts", [])) or "없음"
+            return types.CallToolResult(structuredContent=data, content=[
+                types.TextContent(type="text", text=f"연결된 Instagram 계정: {names}")
+            ])
         if name == "list_studio_instagram_media":
+            auth = resolve_auth(arguments.get("read_code"), personal,
+                                "조회 코드(read_code) 또는 개인용 Bearer 토큰이 필요합니다.",
+                                arguments.get("account", ""))
             page = await anyio.to_thread.run_sync(studio, "/media-list", {
-                "code": arguments["read_code"], "cursor": arguments.get("cursor"), "format": arguments.get("format", "all"),
+                **auth, "cursor": arguments.get("cursor"), "format": arguments.get("format", "all"),
             })
             return types.CallToolResult(structuredContent=page, content=[
                 types.TextContent(type="text", text=f"이 페이지에서 게시물·릴스 {len(page['items'])}건을 조회했습니다.")
             ])
         if name == "get_studio_instagram_insights":
+            auth = resolve_auth(arguments.get("read_code"), personal,
+                                "조회 코드(read_code) 또는 개인용 Bearer 토큰이 필요합니다.",
+                                arguments.get("account", ""))
             report = await anyio.to_thread.run_sync(studio, "/media-insights", {
-                "code": arguments["read_code"], "mediaId": arguments["media_id"],
+                **auth, "mediaId": arguments["media_id"],
             })
             return types.CallToolResult(structuredContent=report, content=[
                 types.TextContent(type="text", text="현재 인사이트 응답과 Studio에 저장된 성과 기록입니다.")
@@ -319,9 +744,14 @@ async def call_tool(name: str, arguments: dict):
             return types.CallToolResult(structuredContent=receipt, content=[
                 types.TextContent(type="text", text="게시 대기열에 등록했습니다. Studio에서 실제 게시 결과를 확인할 수 있습니다.")
             ])
+        if name == "save_naver_blog_draft":
+            result = await anyio.to_thread.run_sync(save_naver_draft, arguments, personal)
+            return types.CallToolResult(structuredContent=result, content=[
+                types.TextContent(type="text", text=f"네이버 블로그 초안함에 저장했습니다. 초안 ID {result['draftId']}.")
+            ])
         if name != "save_studio_image_draft":
             raise ValueError("Unknown tool")
-        result = await anyio.to_thread.run_sync(save_image, arguments)
+        result = await anyio.to_thread.run_sync(save_image, arguments, personal)
     except TransferError as exc:
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
     return types.CallToolResult(structuredContent=result, content=[

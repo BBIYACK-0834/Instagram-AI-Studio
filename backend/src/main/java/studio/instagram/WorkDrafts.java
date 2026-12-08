@@ -60,6 +60,10 @@ class WorkDrafts {
         target(code, false);
     }
 
+    void checkPersonal(String accountHint) {
+        primaryTarget(accountHint);
+    }
+
     UUID save(String code, JsonNode body) {
         Target initial = target(code, false);
         return studio.tx.execute(status -> {
@@ -69,6 +73,72 @@ class WorkDrafts {
             studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
+    }
+
+    UUID savePersonal(String accountHint, JsonNode body) {
+        Target account = primaryTarget(accountHint);
+        return studio.tx.execute(status -> {
+            studio.config(account.owner(), account.account(), true);
+            return insert(account, body);
+        });
+    }
+
+    UUID resolveOwner(String code, boolean personal, String accountHint) {
+        return personal ? primaryTarget(accountHint).owner() : target(code, false).owner();
+    }
+
+    List<AccountSummary> listPersonalAccounts() {
+        return studio.db.query("""
+                SELECT instagram_id,username FROM instagram_accounts ORDER BY username ASC
+                """, (rs, row) -> new AccountSummary(rs.getString(1), rs.getString(2)));
+    }
+
+    java.util.Map<String, Object> growthBrief(String accountHint) {
+        Target target = primaryTarget(accountHint);
+        String username = studio.db.query("""
+                SELECT username FROM instagram_accounts WHERE owner_id=? AND instagram_id=?
+                """, (rs, row) -> rs.getString(1), target.owner(), target.account()).stream().findFirst().orElse("");
+        var settings = studio.settings(target.owner(), target.account());
+        var evidence = studio.db.queryForList("""
+                SELECT title,url,category,kind,notes FROM studio_evidence
+                 WHERE owner_id=? AND account_id=? ORDER BY observed_at DESC LIMIT 12
+                """, target.owner(), target.account());
+        var recentPosts = studio.db.query("""
+                SELECT r.id, r.format, r.state, r.published_at, r.plan->>'title' AS title,
+                       LEFT(COALESCE(r.plan->>'caption',''), 160) AS caption_preview,
+                       (SELECT s.evaluation->>'score' FROM studio_snapshots s
+                         WHERE s.run_id=r.id ORDER BY s.age_hours DESC LIMIT 1) AS latest_score,
+                       (SELECT s.metrics FROM studio_snapshots s
+                         WHERE s.run_id=r.id ORDER BY s.age_hours DESC LIMIT 1) AS latest_metrics
+                  FROM studio_runs r
+                 WHERE r.owner_id=? AND r.account_id=? AND r.state NOT IN ('CANCELLED','FAILED')
+                 ORDER BY COALESCE(r.published_at, r.created_at) DESC LIMIT 10
+                """, (rs, row) -> {
+            var item = new java.util.LinkedHashMap<String, Object>();
+            item.put("title", rs.getString("title"));
+            item.put("format", rs.getString("format"));
+            item.put("state", rs.getString("state"));
+            item.put("publishedAt", rs.getObject("published_at", OffsetDateTime.class));
+            item.put("captionPreview", rs.getString("caption_preview"));
+            String score = rs.getString("latest_score");
+            item.put("performanceScore", score == null ? null : Double.valueOf(score));
+            String metricsRaw = rs.getString("latest_metrics");
+            if (metricsRaw != null) {
+                try { item.put("metrics", studio.json.readTree(metricsRaw)); }
+                catch (Exception ignored) { }
+            }
+            return item;
+        }, target.owner(), target.account());
+
+        var result = new java.util.LinkedHashMap<String, Object>();
+        result.put("account", username);
+        result.put("goal", settings.path("goal").asText(""));
+        result.put("audience", settings.path("audience").asText(""));
+        result.put("categories", settings.path("categories").asText(""));
+        result.put("style", settings.path("style").asText(""));
+        result.put("savedReferences", evidence);
+        result.put("recentAndTopPosts", recentPosts);
+        return result;
     }
 
     UUID saveSelected(UUID owner, String account, JsonNode body, ContentWorkerClient worker) {
@@ -263,6 +333,21 @@ class WorkDrafts {
         studio.db.update("DELETE FROM studio_work_codes WHERE expires_at<=now()");
     }
 
+    private Target primaryTarget(String accountHint) {
+        String hint = accountHint == null ? "" : accountHint.strip().replaceFirst("^@", "");
+        if (!hint.isEmpty()) {
+            return studio.db.query("""
+                    SELECT owner_id,instagram_id FROM instagram_accounts
+                    WHERE LOWER(username)=LOWER(?) OR instagram_id=? LIMIT 1
+                    """, (rs, row) -> new Target(rs.getObject(1, UUID.class), rs.getString(2)), hint, hint)
+                    .stream().findFirst().orElseThrow(() -> new StudioError(HttpStatus.NOT_FOUND, "account_not_found"));
+        }
+        return studio.db.query("""
+                SELECT owner_id,instagram_id FROM instagram_accounts ORDER BY username ASC LIMIT 1
+                """, (rs, row) -> new Target(rs.getObject(1, UUID.class), rs.getString(2)))
+                .stream().findFirst().orElseThrow(() -> new StudioError(HttpStatus.NOT_FOUND, "account_not_found"));
+    }
+
     private Target target(String code, boolean lock) {
         requireCodeFormat(code);
         return studio.db.query("""
@@ -286,6 +371,7 @@ class WorkDrafts {
         }
     }
 
+    record AccountSummary(String instagramId, String username) {}
     record Ticket(String code, OffsetDateTime expiresAt) {}
     record PublishPreview(UUID draftId, String account, String caption, OffsetDateTime publishAt,
                           String approvalCode, List<String> jpegs, boolean publishingEnabled) {}
