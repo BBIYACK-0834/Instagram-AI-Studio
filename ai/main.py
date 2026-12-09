@@ -11,7 +11,8 @@ from urllib.request import urlopen
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from link_hub import record_click_and_get_url, render_hub_html, render_hub_index_html
 from work_mcp import (
     MAX_DIRECT_UPLOAD,
     DraftImageError,
@@ -76,6 +77,31 @@ def internal(x_studio_worker: str = Header(default="")) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "up"}
+
+
+@app.get("/l", response_class=HTMLResponse)
+@app.get("/l/", response_class=HTMLResponse)
+def profile_link_index():
+    return HTMLResponse(content=render_hub_index_html())
+
+
+@app.get("/l/{account}", response_class=HTMLResponse)
+def profile_link_hub(account: str):
+    try:
+        return HTMLResponse(content=render_hub_html(account))
+    except ValueError:
+        raise HTTPException(404) from None
+
+
+@app.get("/l/{account}/go/{item_id}")
+def profile_link_go(account: str, item_id: str):
+    try:
+        target = record_click_and_get_url(account, item_id)
+    except ValueError:
+        raise HTTPException(404) from None
+    if not target:
+        raise HTTPException(404)
+    return RedirectResponse(url=target, status_code=302)
 
 
 def asset_file(run_id: UUID, filename: str) -> Path:

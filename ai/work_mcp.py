@@ -19,12 +19,14 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
+from carousel_renderer import render_carousel_pngs
 from content_guardrails import (
     BBIYAGI_CHARACTER_LOCK,
     NICHE_GUIDELINES,
     build_bbiyagi_prompt,
     validate_draft_guardrails,
 )
+from link_hub import list_links, register_link, search_coupang_products
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
 MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
@@ -401,6 +403,157 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="render_and_save_carousel_draft",
+        title="매거진 템플릿 자동 렌더링 + 인스타 초안 저장",
+        description=(
+            "절대 Python/Pillow 도형으로 카드뉴스를 직접 그리지 말고 이 도구를 호출하세요! "
+            "3개 계정(@yagi_bbi, @home.pick_kr, @don.zip_kr) 전용 매거진급 HTML/CSS 템플릿(1080x1350, Noto Sans KR)으로 "
+            "모든 슬라이드를 서버에서 직접 렌더링하고, 바로 Studio 초안함에 저장합니다. "
+            "실사 사진이나 삐야기 일러스트는 내장 이미지 생성 도구로 생성한 뒤 photo_1~photo_3로 첨부하고, 각 슬라이드의 photo_slot에 지정하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string",
+                    "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"],
+                    "description": "대상 인스타그램 계정 아이디",
+                },
+                "monetization_type": {
+                    "type": "string",
+                    "enum": ["organic", "affiliate", "sponsored", "group_buy"],
+                    "description": "수익화 유형 (기본값: organic). affiliate/sponsored/group_buy면 캡션 첫 줄 공정위 표기를 자동 강제 검수합니다.",
+                },
+                "title": {"type": "string", "minLength": 1, "maxLength": 150, "description": "초안함 관리용 제목"},
+                "caption": {"type": "string", "minLength": 1, "maxLength": 2200, "description": "인스타그램 캡션 본문 (수익형은 첫 줄 공정위 문구 필수)"},
+                "photo_1": dict(ATTACHMENT_SCHEMA, description="선택: 1번 실사 사진 또는 삐야기 커버 일러스트 (photo_slot='photo_1')"),
+                "photo_2": dict(ATTACHMENT_SCHEMA, description="선택: 2번 실사 디테일 사진 또는 일러스트 (photo_slot='photo_2')"),
+                "photo_3": dict(ATTACHMENT_SCHEMA, description="선택: 3번 추가 사진 또는 일러스트 (photo_slot='photo_3')"),
+                "slides": {
+                    "type": "array",
+                    "minItems": 4,
+                    "maxItems": 10,
+                    "description": "렌더링할 슬라이드 목록 (4~10장)",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "type": {
+                                "type": "string",
+                                "enum": ["cover", "stat_cover", "toon_cover", "toon_panel", "toon_cta", "problem", "feature", "compare", "summary", "cta"],
+                            },
+                            "badge": {"type": "string", "maxLength": 40},
+                            "number": {"type": "string", "maxLength": 8},
+                            "title": {"type": "string", "maxLength": 120},
+                            "highlight": {"type": "string", "maxLength": 40},
+                            "subtitle": {"type": "string", "maxLength": 200},
+                            "statValue": {"type": "string", "maxLength": 30},
+                            "statLabel": {"type": "string", "maxLength": 80},
+                            "speaker": {"type": "string", "maxLength": 40},
+                            "dialogue": {"type": "string", "maxLength": 120},
+                            "narration": {"type": "string", "maxLength": 120},
+                            "bullets": {"type": "array", "items": {"type": "string", "maxLength": 120}, "maxItems": 5},
+                            "compareBeforeTitle": {"type": "string", "maxLength": 40},
+                            "compareAfterTitle": {"type": "string", "maxLength": 40},
+                            "compareRows": {
+                                "type": "array",
+                                "maxItems": 4,
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": {"type": "string", "maxLength": 30},
+                                        "before": {"type": "string", "maxLength": 60},
+                                        "after": {"type": "string", "maxLength": 60},
+                                    },
+                                    "required": ["label", "before", "after"],
+                                    "additionalProperties": False,
+                                },
+                            },
+                            "ctaKeyword": {"type": "string", "maxLength": 30},
+                            "photo_slot": {"type": "string", "enum": ["", "photo_1", "photo_2", "photo_3"]},
+                        },
+                        "required": ["type", "title"],
+                        "additionalProperties": False,
+                    },
+                },
+                "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
+            },
+            "required": ["account", "title", "caption", "slides"],
+            "additionalProperties": False,
+        },
+        outputSchema={
+            "type": "object",
+            "properties": {
+                "draftId": {"type": "string"},
+                "status": {"const": "WORK_DRAFT"},
+                "slideCount": {"type": "integer"},
+                "account": {"type": "string"},
+            },
+            "required": ["draftId", "status", "slideCount", "account"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"openai/fileParams": ["photo_1", "photo_2", "photo_3"], "securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="register_profile_link",
+        title="프로필 링크 허브(/l/계정) 실존 검증 및 자동 등록",
+        description=(
+            "실제 상품 링크(쿠팡 등)나 공식 지원금 신청 URL이 살아있는지(HTTP 실존 검증) 확인한 뒤, "
+            "해당 계정의 모바일 프로필 링크 허브(https://bbiyagi-studio.duckdns.org/l/{account}) 최상단에 "
+            "번호를 붙여 자동 등록합니다. 반환된 ctaButtonText('프로필 링크 [01번] 바로 보기')를 "
+            "render_and_save_carousel_draft 마지막 장 ctaKeyword에 그대로 넣으세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "링크 버튼 제목 (예: 자동 배수 스텐 싱크대 정리대)"},
+                "url": {"type": "string", "minLength": 10, "maxLength": 2048, "description": "https://로 시작하는 실제 공개 URL"},
+                "subtitle": {"type": "string", "maxLength": 120, "description": "선택: 가격대 또는 혜택 한 줄 요약"},
+                "badge": {"type": "string", "maxLength": 30, "description": "선택: 작은 태그 (예: 로켓배송, 공식 신청처)"},
+                "is_affiliate": {"type": "boolean", "description": "쿠팡/제휴 수익 링크 여부"},
+            },
+            "required": ["account", "title", "url"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="list_profile_links",
+        title="프로필 링크 허브 목록 및 클릭 수 조회",
+        description="계정의 모바일 프로필 링크 허브에 등록된 번호별 링크 목록과 누적 클릭 수를 조회합니다.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="search_coupang_products",
+        title="쿠팡 파트너스 상품 검색 & 제휴 링크 자동 발급",
+        description=(
+            "쿠팡 파트너스 공식 Open API로 키워드 상품을 검색해 실제 판매가, 로켓배송 여부, 본인 수익 추적 제휴 링크(affiliateUrl)를 가져옵니다. "
+            "조회한 상품의 affiliateUrl을 바로 register_profile_link로 등록해 자동화하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "keyword": {"type": "string", "minLength": 1, "maxLength": 80, "description": "검색할 살림·자취 상품 키워드 (예: 자동 배수 싱크대 정리대)"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "조회할 상품 수 (기본값: 5)"},
+            },
+            "required": ["keyword"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
     )]
 
 
@@ -435,6 +588,10 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 | **알고리즘 최적화** | `get_writing_guidelines` | 3개 계정(`@yagi_bbi`, `@home.pick_kr`, `@don.zip_kr`) 맞춤 가드레일·구조·CTA 조회 | `"살림집 가이드 불러와 줘"` |
 | **캐릭터 고정** | `get_bbiyagi_character_prompt` | `@yagi_bbi` 병아리 외형 100% 고정 + 6종 의상 프리셋 프롬프트 자동 조립 | `"삐야기 카페 알바 의상 프롬프트 뽑아줘"` |
 | **사전 검열** | `validate_content_guardrails` | 초안 저장 전 AI 말투·공정위 첫 줄·과장 표현·글자수·CTA 자동 검열(`PASS/REWRITE/REJECT`) | `"방금 쓴 초안 가드레일 검수해 줘"` |
+| **매거진 렌더** | `render_and_save_carousel_draft` | 3개 계정 공식 HTML/CSS 매거진 템플릿(1080×1350)으로 서버에서 직접 렌더링 + 초안함 즉시 저장 | `"실사 사진 2장 붙여서 살림집 8장 템플릿 렌더링 후 저장해 줘"` |
+| **링크 허브 등록** | `register_profile_link` | 실제 상품/지원금 URL 실존 검증(`200 OK`) 후 `/l/{계정}` 최상단에 번호 자동 등록 + CTA 문구 반환 | `"이 URL을 @don.zip_kr 프로필 링크 허브에 등록해 줘"` |
+| **링크 클릭 조회** | `list_profile_links` | `/l/{계정}`에 등록된 번호별 링크 목록과 실제 누적 클릭 수 조회 | `"@home.pick_kr 링크 클릭 수 보여줘"` |
+| **쿠팡 API 검색** | `search_coupang_products` | 쿠팡 파트너스 공식 API로 실제 상품·가격·수익 제휴 링크 자동 검색 및 발급 | `"쿠팡에서 자동 배수 싱크대 정리대 검색해 줘"` |
 | **인스타 저장** | `save_studio_image_draft` | 이미지(1~10장 캐러셀) + 캡션을 지정한 인스타 계정 초안함에 저장 | `"방금 만든 이미지들 @yagi_bbi 초안함에 저장해 줘"` |
 | **네이버 저장** | `save_naver_blog_draft` | 제목 + 본문 + 선택 이미지 1장을 네이버 블로그 초안함에 저장 | `"이 원고 네이버 블로그 초안함에 저장해 줘"` |
 | **인스타 조회** | `list_studio_instagram_media` | 특정 계정의 기존 게시물·릴스 목록 및 링크 조회 | `"@yagi_bbi 최근 게시물 5개 보여줘"` |
@@ -489,18 +646,21 @@ async def get_prompt(name: str, arguments: dict[str, str] | None = None) -> type
         "야기삐_기획": (
             "@yagi_bbi 삐야기 숏툰 가드레일 기획",
             "먼저 get_writing_guidelines(niche='character_toon', channel='instagram')와 get_account_growth_brief(account='yagi_bbi')를 호출해. "
-            "그 다음 삐야기 캐릭터를 고정하기 위해 이미지 프롬프트는 반드시 get_bbiyagi_character_prompt로 생성하고, "
-            "초안 완성 후 validate_content_guardrails(account='yagi_bbi')에서 PASS를 받은 뒤에만 저장해 줘.",
+            "추천템·링크가 있는 편이면 register_profile_link(account='yagi_bbi')로 먼저 등록해. "
+            "절대 Python 도형으로 그리지 말고, 이미지 프롬프트는 반드시 get_bbiyagi_character_prompt로 조립해 내장 이미지 생성 도구로 그린 뒤 "
+            "render_and_save_carousel_draft(account='yagi_bbi')로 자동 검수·렌더링 후 저장해 줘.",
         ),
         "살림집_기획": (
             "@home.pick_kr 살림집 꿀템 가드레일 기획",
             "먼저 get_writing_guidelines(niche='living_item', channel='instagram')와 get_account_growth_brief(account='home.pick_kr')를 호출해. "
-            "1~5만 원대 문제 해결 꿀템만 고르고 8장 구조로 작성한 뒤, 반드시 validate_content_guardrails(account='home.pick_kr')에서 PASS를 받아줘.",
+            "1~5만 원대 문제 해결 꿀템을 선정하고(쿠팡 API가 설정되어 있으면 search_coupang_products 사용), 실제 링크를 register_profile_link(account='home.pick_kr')로 검증·등록해 번호를 받아. "
+            "실사 사진 2장은 내장 이미지 생성 도구로 생성한 뒤, 마지막 장 CTA에 반환된 ctaButtonText를 넣어 render_and_save_carousel_draft로 저장해 줘.",
         ),
         "머니집_기획": (
             "@don.zip_kr 머니집 지원금·절약 가드레일 기획",
             "먼저 get_writing_guidelines(niche='finance_tip', channel='instagram')와 get_account_growth_brief(account='don.zip_kr')를 호출해. "
-            "구체적 금액·비율과 공식 신청처가 명확한 주제만 선정해 7장 구조로 작성하고, 반드시 validate_content_guardrails(account='don.zip_kr')에서 PASS를 받아줘.",
+            "구체적 금액·비율과 공식 신청처가 명확한 주제를 선정하고, 공식 신청 URL을 register_profile_link(account='don.zip_kr')로 실존 검증·등록해 번호를 받아. "
+            "마지막 장 CTA에 반환된 ctaButtonText를 넣어 render_and_save_carousel_draft로 공식 네이비 7장 템플릿 렌더링 후 저장해 줘.",
         ),
     }
     if name not in prompt_map:
@@ -566,6 +726,65 @@ def save_image(arguments: dict, personal: bool) -> dict:
         **auth, "caption": arguments["caption"], "title": arguments.get("title", ""), "jpegs": jpegs,
     })
     return {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
+
+
+def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
+    account = arguments["account"].lstrip("@").strip()
+    slide_texts = [
+        " ".join(
+            part for part in (
+                s.get("title", ""),
+                s.get("subtitle", ""),
+                s.get("dialogue", ""),
+                s.get("narration", ""),
+                " ".join(s.get("bullets") or []),
+            ) if part
+        )
+        for s in arguments["slides"]
+    ]
+    cover_title = arguments["slides"][0].get("title", arguments.get("title", ""))
+    guard = validate_draft_guardrails(
+        account=account,
+        title=cover_title,
+        caption=arguments["caption"],
+        slides=slide_texts,
+        monetization_type=arguments.get("monetization_type", "organic"),
+        uses_ai_media=any(arguments.get(slot) for slot in ("photo_1", "photo_2", "photo_3")),
+    )
+    if guard["status"] != "PASS":
+        reasons = "\n".join(f"- [{v['gate']}] {v['message']}" for v in guard["violations"])
+        fixes = "\n".join(f"- {s}" for s in guard["fixSuggestions"])
+        raise TransferError(
+            f"[가드레일 자동 검수 {guard['status']} — 저장 거부됨]\n{reasons}\n"
+            + (f"[수정 지침]\n{fixes}\n" if fixes else "")
+            + "위 항목을 모두 수정한 뒤 render_and_save_carousel_draft를 즉시 다시 호출하세요."
+        )
+    auth = resolve_auth(
+        arguments.get("draft_code"),
+        personal,
+        "전송 코드(draft_code) 또는 개인용 토큰 URL이 필요합니다.",
+        account,
+    )
+    studio("/check", auth)
+    photo_bytes: dict[str, bytes] = {}
+    for slot in ("photo_1", "photo_2", "photo_3"):
+        item = arguments.get(slot)
+        if item and item.get("download_url"):
+            photo_bytes[slot] = as_jpeg(download(item["download_url"]))
+    pngs = render_carousel_pngs(account, arguments["slides"], photo_bytes)
+    jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
+    saved = studio("", {
+        **auth,
+        "caption": arguments["caption"],
+        "title": arguments.get("title", ""),
+        "jpegs": jpegs,
+    })
+    return {
+        "draftId": str(UUID(saved["draftId"])),
+        "status": "WORK_DRAFT",
+        "slideCount": len(jpegs),
+        "account": account,
+    }
 
 
 def save_naver_draft(arguments: dict, personal: bool) -> dict:
@@ -758,6 +977,72 @@ async def call_tool(name: str, arguments: dict):
             result = await anyio.to_thread.run_sync(save_naver_draft, arguments, personal)
             return types.CallToolResult(structuredContent=result, content=[
                 types.TextContent(type="text", text=f"네이버 블로그 초안함에 저장했습니다. 초안 ID {result['draftId']}.")
+            ])
+        if name == "register_profile_link":
+            if not personal:
+                raise TransferError("프로필 링크 등록은 개인용 토큰 URL이 연결된 경우에만 사용할 수 있습니다.")
+            try:
+                saved_link = await anyio.to_thread.run_sync(
+                    register_link,
+                    arguments["account"],
+                    arguments["title"],
+                    arguments["url"],
+                    arguments.get("subtitle", ""),
+                    arguments.get("badge", ""),
+                    bool(arguments.get("is_affiliate", False)),
+                )
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
+            return types.CallToolResult(structuredContent=saved_link, content=[
+                types.TextContent(
+                    type="text",
+                    text=(
+                        f"{saved_link['account']} 프로필 링크 허브({saved_link['hubUrl']})에 "
+                        f"[{saved_link['itemCode']}번]으로 등록했습니다. "
+                        f"마지막 장 ctaKeyword에 '{saved_link['ctaButtonText']}'를 그대로 사용하세요."
+                    ),
+                )
+            ])
+        if name == "list_profile_links":
+            try:
+                listing = await anyio.to_thread.run_sync(list_links, arguments["account"])
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
+            return types.CallToolResult(structuredContent=listing, content=[
+                types.TextContent(
+                    type="text",
+                    text=f"{listing['account']} 링크 허브({listing['hubUrl']})에 총 {listing['count']}개의 링크가 등록되어 있습니다.",
+                )
+            ])
+        if name == "search_coupang_products":
+            try:
+                res = await anyio.to_thread.run_sync(
+                    search_coupang_products,
+                    arguments["keyword"],
+                    int(arguments.get("limit", 5)),
+                )
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
+            if not res.get("configured"):
+                return types.CallToolResult(structuredContent=res, content=[
+                    types.TextContent(type="text", text=res["message"])
+                ])
+            return types.CallToolResult(structuredContent=res, content=[
+                types.TextContent(
+                    type="text",
+                    text=f"쿠팡 파트너스 '{res['keyword']}' 검색 결과 {res['count']}건을 불러왔습니다. 선택한 상품의 affiliateUrl을 register_profile_link로 등록하세요.",
+                )
+            ])
+        if name == "render_and_save_carousel_draft":
+            result = await anyio.to_thread.run_sync(render_and_save_carousel, arguments, personal)
+            return types.CallToolResult(structuredContent=result, content=[
+                types.TextContent(
+                    type="text",
+                    text=(
+                        f"@{result['account']} 공식 매거진 템플릿으로 {result['slideCount']}장 렌더링 후 "
+                        f"Studio 초안함에 저장했습니다. 초안 ID {result['draftId']}."
+                    ),
+                )
             ])
         if name != "save_studio_image_draft":
             raise ValueError("Unknown tool")
