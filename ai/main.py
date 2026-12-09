@@ -36,12 +36,19 @@ class McpTransport:
     async def __call__(self, scope, receive, send):
         personal_key = os.getenv("STUDIO_MCP_PERSONAL_TOKEN", "")
         authorized = False
+        raw_path = scope.get("path", "")
+        path_token = ""
+        if raw_path.startswith("/mcp/t/"):
+            path_token = raw_path[len("/mcp/t/"):].strip("/")
+            scope = {**scope, "path": "/mcp"}
         if personal_key:
             headers = dict(scope.get("headers") or [])
             auth = headers.get(b"authorization", b"").decode("latin-1").strip()
             token = ""
             if auth.lower().startswith("bearer "):
                 token = auth[7:].strip()
+            elif path_token:
+                token = path_token
             else:
                 qs = parse_qs(scope.get("query_string", b"").decode("latin-1"))
                 token = (qs.get("token") or [""])[0].strip()
@@ -55,6 +62,7 @@ class McpTransport:
 
 
 app.add_route("/mcp", McpTransport(), methods=["GET", "POST", "DELETE"])
+app.add_route("/mcp/t/{token}", McpTransport(), methods=["GET", "POST", "DELETE"])
 
 MEDIA_ROOT = Path(os.getenv("STUDIO_MEDIA_ROOT", "/tmp/studio-media"))
 
