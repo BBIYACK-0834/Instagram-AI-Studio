@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-no
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py work_mcp.py work_publish.html ./
+COPY main.py work_mcp.py content_guardrails.py work_publish.html ./
 RUN mkdir -p /var/lib/studio-media && chown 10001:10001 /var/lib/studio-media
 ENV STUDIO_MEDIA_ROOT=/var/lib/studio-media
 USER 10001:10001

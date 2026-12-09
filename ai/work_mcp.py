@@ -19,6 +19,13 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
+from content_guardrails import (
+    BBIYAGI_CHARACTER_LOCK,
+    NICHE_GUIDELINES,
+    build_bbiyagi_prompt,
+    validate_draft_guardrails,
+)
+
 MAX_DOWNLOAD = 12 * 1024 * 1024
 MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
@@ -325,76 +332,75 @@ async def tools() -> list[types.Tool]:
         "이미지 미리보기 링크를 반환합니다. format은 페이지 안에서 필터링합니다. "
         "빈 페이지여도 nextCursor가 있으면 다음 페이지를 조회할 수 있습니다.",
         {"format": {"enum": ["all", "feed", "reels"]}, "cursor": {"type": "string", "maxLength": 2048}},
-    ), types.Tool(
-        name="list_studio_accounts",
-        title="연결된 Instagram 계정 목록 조회",
-        description="Studio에 연결된 모든 Instagram 계정의 아이디(username) 목록을 조회합니다. 여러 계정을 관리할 때 대상 계정을 확인하는 데 사용합니다.",
-        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
-        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
-        securitySchemes=[{"type": "noauth"}],
-        _meta={"securitySchemes": [{"type": "noauth"}]},
-    ), types.Tool(
-        name="get_writing_guidelines",
-        title="인스타·네이버 블로그 최적화 작성 가이드 조회",
-        description=("선택한 분야(캐릭터 공감툰 / 살림·자취템 / 재테크·직장인 꿀팁)와 채널(인스타 / 네이버 블로그)에 맞춘 "
-                     "2026 알고리즘 최적화 구조, 후킹 공식, 슬라이드 구성, CTA, 네이버 SEO 및 대가성 고지문 규칙을 반환합니다. "
-                     "콘텐츠를 작성하기 전에 먼저 호출해 기준을 확인하세요."),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "niche": {
-                    "type": "string",
-                    "enum": ["character_toon", "living_item", "finance_tip"],
-                    "description": "character_toon(@yagi_bbi 캐릭터 공감툰), living_item(살림·자취템 제휴), finance_tip(재테크·지원금·직장인 꿀팁)",
-                },
-                "channel": {
-                    "type": "string",
-                    "enum": ["instagram", "naver_blog", "both"],
-                    "description": "작성할 채널 (기본값: both)",
-                },
-                "naver_mode": {
-                    "type": "string",
-                    "enum": ["info", "affiliate", "sponsored"],
-                    "description": "네이버 블로그 유형: info(정보성), affiliate(제휴/쿠팡·브랜드커넥트), sponsored(협찬/체험단)",
-                },
-            },
-            "required": ["niche"],
-            "additionalProperties": False,
-        },
-        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
-        securitySchemes=[{"type": "noauth"}],
-        _meta={"securitySchemes": [{"type": "noauth"}]},
-    ), types.Tool(
-        name="get_korean_trends",
-        title="실시간 한국 인기 검색 트렌드 조회",
-        description=("현재 한국(KR) Google 실시간 인기 검색 트렌드 키워드 목록을 가져옵니다. "
-                     "사람들의 관심이 집중된 시의성 있는 주제를 니치(공감툰·살림템·재테크)와 결합해 노출과 도달을 극대화할 때 사용합니다."),
-        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
-        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
-        securitySchemes=[{"type": "noauth"}],
-        _meta={"securitySchemes": [{"type": "noauth"}]},
-    ), types.Tool(
-        name="get_account_growth_brief",
-        title="계정별 성과·레퍼런스·중복방지 브리프 조회",
-        description=("대상 Instagram 계정의 브랜드 타깃 설정, 저장된 경쟁/참고 레퍼런스, 최근 게시물 주제(중복 방지용), "
-                     "그리고 게시 후 수집된 성과 점수(저장·공유·도달)를 한 번에 조회합니다. "
-                     "새 콘텐츠를 기획하기 전에 호출하여 성과가 높았던 포맷을 복제하고 중복 주제를 피하세요."),
-        inputSchema={
-            "type": "object",
-            "properties": {
-                "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 조회합니다."},
-            },
-            "additionalProperties": False,
-        },
-        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
-        securitySchemes=[{"type": "noauth"}],
-        _meta={"securitySchemes": [{"type": "noauth"}]},
     ), read_tool(
         "get_studio_instagram_insights", "Instagram 게시물 성과 조회",
         "목록에서 반환된 Instagram 게시물 ID의 현재 성과와 Studio가 실제 저장한 1시간·24시간·72시간·7일 "
         "성과 기록을 조회합니다. unavailable은 값 없음, unsupported는 미지원입니다. "
         "이전 시점의 누락된 기록이나 숫자를 추정하지 마세요. 평균 시청 시간은 밀리초 단위입니다.",
         {"media_id": {"type": "string", "pattern": "^[0-9]{1,40}$"}}, required=("media_id",),
+    ), types.Tool(
+        name="get_bbiyagi_character_prompt",
+        title="삐야기(@yagi_bbi) 고정 캐릭터 프롬프트 조립",
+        description=(
+            "@yagi_bbi 인스타툰 캐릭터(노란 병아리 삐야기)의 얼굴·체형·머리 깃털 2가닥·짙은 갈색 외곽선을 100% 고정한 채 "
+            "의상만 상황별 프리셋으로 교체하고, 주변 인물을 SD 사람 캐릭터로 통일하는 이미지 생성 프롬프트를 반환합니다. "
+            "인스타툰 이미지를 생성하기 전에 반드시 호출하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "outfit": {
+                    "type": "string",
+                    "enum": list(BBIYAGI_CHARACTER_LOCK["outfit_presets"]),
+                    "description": "상황별 의상 프리셋: part_time_cafe(연보라+흰앞치마), part_time_convenience(민트조끼), campus_daily(크림후드+백팩), home_lazy(베이지파자마), office_rookie(하늘색셔츠+사원증), outing_casual(세이지가디건)",
+                },
+                "expression": {"type": "string", "minLength": 1, "maxLength": 240, "description": "삐야기의 구체적 표정과 동작 (예: 충격받은 O O 눈, 식은땀 흘리며 컵을 떨어뜨릴 뻔한 표정)"},
+                "scene": {"type": "string", "minLength": 1, "maxLength": 360, "description": "배경과 소품 묘사 (예: 마감 1분 전 밤 9시 59분 시계가 걸린 카페 카운터)"},
+                "supporting_characters": {"type": "string", "maxLength": 240, "description": "선택: 등장하는 주변 사람 캐릭터 묘사 (동물 금지, 반드시 사람)"},
+            },
+            "required": ["outfit", "expression", "scene"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="validate_content_guardrails",
+        title="3개 계정 가드레일·공정위·말투 사전 검열",
+        description=(
+            "작성한 썸네일 제목·캡션·슬라이드 초안이 @yagi_bbi, @home.pick_kr, @don.zip_kr 계정의 가드레일"
+            "(AI 금지 말투, 썸네일 100px 안전여백 글자수, 공정위 첫 줄 표기, 금융/의료 과장 금지, 댓글·DM CTA, AI 라벨)을 "
+            "통과하는지 자동 검열(PASS / REWRITE / REJECT)합니다. 초안 저장 전 반드시 호출하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string",
+                    "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"],
+                    "description": "대상 인스타그램 계정 아이디",
+                },
+                "title": {"type": "string", "minLength": 1, "maxLength": 200, "description": "1장 썸네일 제목"},
+                "caption": {"type": "string", "minLength": 1, "maxLength": 2200, "description": "게시물 캡션 본문"},
+                "slides": {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 400},
+                    "maxItems": 12,
+                    "description": "선택: 각 슬라이드 본문 카피 목록",
+                },
+                "monetization_type": {
+                    "type": "string",
+                    "enum": ["organic", "affiliate", "sponsored", "group_buy"],
+                    "description": "수익화 유형 (기본값: organic)",
+                },
+                "uses_ai_media": {"type": "boolean", "description": "AI 생성 이미지·영상·음성 포함 여부"},
+            },
+            "required": ["account", "title", "caption"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
     )]
 
 
@@ -426,7 +432,9 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 | **계정 관리** | `list_studio_accounts` | 연결된 멀티 인스타그램 계정 목록 조회 | `"연결된 인스타 계정 목록 보여줘"` |
 | **데이터·성과** | `get_account_growth_brief` | 계정별 타깃·참고 자료·최근 중복 방지·**고성과(저장/공유) 게시물 분석** | `"@yagi_bbi 성장 브리프 조회해 줘"` |
 | **실시간 트렌드** | `get_korean_trends` | 현재 한국 Google 실시간 인기 검색어 TOP 20 조회 | `"오늘 한국 실시간 트렌드 뭐야?"` |
-| **알고리즘 최적화** | `get_writing_guidelines` | 3대 수익 분야별 인스타 후킹·슬라이드 구성·네이버 SEO·대가성 문구 조회 | `"살림템 제휴 모드 작성 가이드 불러와 줘"` |
+| **알고리즘 최적화** | `get_writing_guidelines` | 3개 계정(`@yagi_bbi`, `@home.pick_kr`, `@don.zip_kr`) 맞춤 가드레일·구조·CTA 조회 | `"살림집 가이드 불러와 줘"` |
+| **캐릭터 고정** | `get_bbiyagi_character_prompt` | `@yagi_bbi` 병아리 외형 100% 고정 + 6종 의상 프리셋 프롬프트 자동 조립 | `"삐야기 카페 알바 의상 프롬프트 뽑아줘"` |
+| **사전 검열** | `validate_content_guardrails` | 초안 저장 전 AI 말투·공정위 첫 줄·과장 표현·글자수·CTA 자동 검열(`PASS/REWRITE/REJECT`) | `"방금 쓴 초안 가드레일 검수해 줘"` |
 | **인스타 저장** | `save_studio_image_draft` | 이미지(1~10장 캐러셀) + 캡션을 지정한 인스타 계정 초안함에 저장 | `"방금 만든 이미지들 @yagi_bbi 초안함에 저장해 줘"` |
 | **네이버 저장** | `save_naver_blog_draft` | 제목 + 본문 + 선택 이미지 1장을 네이버 블로그 초안함에 저장 | `"이 원고 네이버 블로그 초안함에 저장해 줘"` |
 | **인스타 조회** | `list_studio_instagram_media` | 특정 계정의 기존 게시물·릴스 목록 및 링크 조회 | `"@yagi_bbi 최근 게시물 5개 보여줘"` |
@@ -438,9 +446,9 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 #### 2. 지원하는 3대 수익화 분야 (`niche`) & 네이버 모드 (`naver_mode`)
 | 파라미터 | 값 | 용도 및 수익화 전략 |
 | :--- | :--- | :--- |
-| `niche` | `character_toon` | **`@yagi_bbi` 캐릭터 공감툰** — DM 공유·댓글 폭발 및 팬덤 구축 |
-| `niche` | `living_item` | **살림·자취 꿀템** — 쿠팡 파트너스 / 네이버 브랜드커넥트 제휴 전환 |
-| `niche` | `finance_tip` | **재테크·지원금·직장인 꿀팁** — 압도적 저장률 + 네이버 검색 유입 |
+| `niche` | `character_toon` | **`@yagi_bbi` 삐야기 현실 생존툰** — 1단계 단발성 공감툰 성장 → 2단계 《청춘일기》 장편 & PPL |
+| `niche` | `living_item` | **`@home.pick_kr` 살림집** — 자취·생활 꿀템 (쿠팡 → 공구 → 리빙 협찬) |
+| `niche` | `finance_tip` | **`@don.zip_kr` 머니집** — 지원금·재테크·생활절약 (압도적 저장률 + 고단가 금융/CPA) |
 | `naver_mode` | `info` / `affiliate` / `sponsored` | **정보성 SEO(저품질 방지)** / **제휴 수익형(대가성 문구 포함)** / **협찬·체험단** |
 
 ---
@@ -452,22 +460,55 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 
 @server.list_prompts()
 async def list_prompts() -> list[types.Prompt]:
-    return [types.Prompt(
-        name="도움말",
-        description="@도움말 — Studio 인스타·네이버 수익화 자동화 전체 기능 표 안내",
-    )]
+    return [
+        types.Prompt(
+            name="도움말",
+            description="@도움말 — Studio 인스타·네이버 수익화 자동화 전체 기능 표 안내",
+        ),
+        types.Prompt(
+            name="야기삐_기획",
+            description="@yagi_bbi 삐야기 숏툰 기획 — 가드레일·캐릭터 고정 프롬프트·사전 검열 자동 적용",
+        ),
+        types.Prompt(
+            name="살림집_기획",
+            description="@home.pick_kr 살림집 꿀템 기획 — 웜 에디토리얼 8장 구조·공정위·사전 검열 자동 적용",
+        ),
+        types.Prompt(
+            name="머니집_기획",
+            description="@don.zip_kr 머니집 지원금·절약 기획 — 숫자 커버 7장 구조·금융 리스크 검열 자동 적용",
+        ),
+    ]
 
 
 @server.get_prompt()
 async def get_prompt(name: str, arguments: dict[str, str] | None = None) -> types.GetPromptResult:
-    if name not in ("도움말", "@도움말", "help"):
+    prompt_map = {
+        "도움말": ("삐야기 Studio MCP 기능 안내 표", "@도움말 — studio_help 도구를 호출해 전체 기능 표를 그대로 보여 줘."),
+        "@도움말": ("삐야기 Studio MCP 기능 안내 표", "@도움말 — studio_help 도구를 호출해 전체 기능 표를 그대로 보여 줘."),
+        "help": ("삐야기 Studio MCP 기능 안내 표", "@도움말 — studio_help 도구를 호출해 전체 기능 표를 그대로 보여 줘."),
+        "야기삐_기획": (
+            "@yagi_bbi 삐야기 숏툰 가드레일 기획",
+            "먼저 get_writing_guidelines(niche='character_toon', channel='instagram')와 get_account_growth_brief(account='yagi_bbi')를 호출해. "
+            "그 다음 삐야기 캐릭터를 고정하기 위해 이미지 프롬프트는 반드시 get_bbiyagi_character_prompt로 생성하고, "
+            "초안 완성 후 validate_content_guardrails(account='yagi_bbi')에서 PASS를 받은 뒤에만 저장해 줘.",
+        ),
+        "살림집_기획": (
+            "@home.pick_kr 살림집 꿀템 가드레일 기획",
+            "먼저 get_writing_guidelines(niche='living_item', channel='instagram')와 get_account_growth_brief(account='home.pick_kr')를 호출해. "
+            "1~5만 원대 문제 해결 꿀템만 고르고 8장 구조로 작성한 뒤, 반드시 validate_content_guardrails(account='home.pick_kr')에서 PASS를 받아줘.",
+        ),
+        "머니집_기획": (
+            "@don.zip_kr 머니집 지원금·절약 가드레일 기획",
+            "먼저 get_writing_guidelines(niche='finance_tip', channel='instagram')와 get_account_growth_brief(account='don.zip_kr')를 호출해. "
+            "구체적 금액·비율과 공식 신청처가 명확한 주제만 선정해 7장 구조로 작성하고, 반드시 validate_content_guardrails(account='don.zip_kr')에서 PASS를 받아줘.",
+        ),
+    }
+    if name not in prompt_map:
         raise ValueError("Unknown prompt")
+    desc, text = prompt_map[name]
     return types.GetPromptResult(
-        description="삐야기 Studio MCP 기능 안내 표",
-        messages=[types.PromptMessage(
-            role="user",
-            content=types.TextContent(type="text", text="@도움말 — studio_help 도구를 호출해 전체 기능 표를 그대로 보여 줘."),
-        )],
+        description=desc,
+        messages=[types.PromptMessage(role="user", content=types.TextContent(type="text", text=text))],
     )
 
 
@@ -544,66 +585,6 @@ def save_naver_draft(arguments: dict, personal: bool) -> dict:
     return {"draftId": str(UUID(saved["draftId"])), "status": "NAVER_DRAFT"}
 
 
-NICHE_GUIDELINES = {
-    "character_toon": {
-        "name": "@yagi_bbi 캐릭터 공감툰 (팬덤·DM 공유형)",
-        "target_signal": "DM 공유(친구 태그/전송) + 댓글 공감",
-        "instagram": {
-            "format": "4~6장 캐러셀 (4:5 비율 권장, 캐릭터 일관성 유지)",
-            "hook_examples": [
-                "퇴근하고 침대에 누웠는데 갑자기 떠오른 것...",
-                "이거 나만 그런 거 아니지? (특정 상황 공감)",
-                "월요일 아침 내 머릿속 실시간 중계",
-            ],
-            "slide_structure": [
-                "1장: 공감 100% 상황 + 시선 끄는 캐릭터 표정 (짧은 제목)",
-                "2~4장: 구체적인 에피소드 전개 (한 컷당 대사 20자 이내)",
-                "5장: 반전 또는 뼈 때리는 결론",
-                "6장: DM 공유 유도 CTA ('이거 완전 걔잖아 → 친구에게 보내기') + (선택) 자연스러운 추천템/링크 안내",
-            ],
-            "human_touch": "마지막 캡션에 실제 오늘 겪은 1줄 경험담을 추가할 수 있게 [내 한 줄 코멘트] 자리를 남겨 둘 것.",
-        },
-    },
-    "living_item": {
-        "name": "살림템 · 자취 꿀템 (제휴·전환형)",
-        "target_signal": "저장(나중에 사려고 저장) + DM 공유 + 프로필 링크 클릭",
-        "instagram": {
-            "format": "5~7장 캐러셀 (비교표·체크리스트·전후 대비)",
-            "hook_examples": [
-                "자취 3년 차가 돈 버리고 정착한 5천 원 이하 꿀템 TOP 4",
-                "이거 알기 전까지 왜 손으로 닦았지? 삶의 질 수직상승템",
-                "다이소 vs 쿠팡 솔직 비교 (내돈내산 정착템만)",
-            ],
-            "slide_structure": [
-                "1장: 가격대/효과가 숫자로 보이는 강력한 후킹 제목",
-                "2~5장: 아이템별 핵심 장점 1개 + 솔직한 단점 1개 (광고 티 제거)",
-                "6장: 추천 대상 한눈에 비교표",
-                "7장: 저장 유도 + 프로필 링크/댓글 키워드 CTA ('저장해 두고 장볼 때 꺼내 보세요')",
-            ],
-            "human_touch": "발행 전 직접 찍은 실사 1장 또는 실제 사용 한 줄 평을 넣을 [실사용 한 줄 평] 자리를 반드시 표시할 것.",
-        },
-    },
-    "finance_tip": {
-        "name": "재테크 · 정부지원금 · 직장인 꿀팁 (저장·SEO형)",
-        "target_signal": "압도적 저장률 + 네이버 검색 유입",
-        "instagram": {
-            "format": "5~8장 캐러셀 (깔끔한 타이포그래피·체크리스트)",
-            "hook_examples": [
-                "모르면 그대로 날리는 이번 달 직장인·청년 지원금 3가지",
-                "월급 250만 원, 딱 10분 투자해서 통장 쪼개는 법",
-                "신청 마감 임박! 대상자 체크리스트 1분 확인",
-            ],
-            "slide_structure": [
-                "1장: 손실 회피 또는 구체적 금액/기한이 들어간 후킹 제목",
-                "2~4장: 자격 조건·혜택 금액·신청 방법 (번호 매겨서 핵심만)",
-                "5~6장: 자주 틀리는 주의사항 & 탈락 방지 팁",
-                "7장: 저장 유도 CTA ('까먹기 전에 저장해 두고 주말에 신청하세요')",
-            ],
-            "human_touch": "날짜·금액·공식 신청처는 반드시 최신 사실만 기재하고, 검증 안 된 수치는 추정하지 말 것.",
-        },
-    },
-}
-
 NAVER_MODES = {
     "info": {
         "rule": "정보성 SEO 글 (제휴 링크 없이 신뢰·체류시간 확보용, 제휴 글 1건당 정보성 글 3~4건 비율 권장)",
@@ -624,10 +605,14 @@ def build_guidelines(niche: str, channel: str, naver_mode: str) -> dict:
     info = NICHE_GUIDELINES[niche]
     result = {
         "niche": niche,
+        "account": info.get("account", ""),
         "name": info["name"],
         "targetSignal": info["target_signal"],
         "channel": channel,
     }
+    for extra_key in ("growth_strategy", "character_lock", "visual_style", "sourcing_filter"):
+        if extra_key in info:
+            result[extra_key] = info[extra_key]
     if channel in ("instagram", "both"):
         result["instagram"] = {
             **info["instagram"],
@@ -706,7 +691,32 @@ async def call_tool(name: str, arguments: dict):
                 arguments.get("naver_mode", "info"),
             )
             return types.CallToolResult(structuredContent=guide, content=[
-                types.TextContent(type="text", text=f"{guide['name']} 최적화 작성 가이드라인입니다. 이 기준에 맞춰 작성한 뒤 초안 저장 도구를 호출하세요.")
+                types.TextContent(type="text", text=f"{guide['name']} 최적화 작성 가이드라인입니다. 이 기준에 맞춰 작성한 뒤 validate_content_guardrails로 검수하세요.")
+            ])
+        if name == "get_bbiyagi_character_prompt":
+            prompt_data = build_bbiyagi_prompt(
+                outfit=arguments["outfit"],
+                expression=arguments["expression"],
+                scene=arguments["scene"],
+                supporting_characters=arguments.get("supporting_characters", ""),
+            )
+            return types.CallToolResult(structuredContent=prompt_data, content=[
+                types.TextContent(type="text", text=prompt_data["assembledPrompt"])
+            ])
+        if name == "validate_content_guardrails":
+            report = validate_draft_guardrails(
+                account=arguments["account"],
+                title=arguments["title"],
+                caption=arguments["caption"],
+                slides=arguments.get("slides"),
+                monetization_type=arguments.get("monetization_type", "organic"),
+                uses_ai_media=bool(arguments.get("uses_ai_media", False)),
+            )
+            summary = f"[{report['status']}] {report['account']} 가드레일 검수 완료 (지적 {report['violationCount']}건)"
+            if report["violations"]:
+                summary += "\n- " + "\n- ".join(v["message"] for v in report["violations"])
+            return types.CallToolResult(structuredContent=report, content=[
+                types.TextContent(type="text", text=summary)
             ])
         if name == "list_studio_accounts":
             if not personal:

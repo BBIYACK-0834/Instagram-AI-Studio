@@ -1,0 +1,339 @@
+"""Account guardrails, Bbiyagi character lock, and draft validation for Studio MCP."""
+from __future__ import annotations
+
+import re
+
+BBIYAGI_CHARACTER_LOCK = {
+    "name": "삐야기",
+    "account": "yagi_bbi",
+    "immutable_core": (
+        "Consistent 2D Korean Instatoon chibi chick character named Bbiyagi: "
+        "lemon-butter yellow round chubby body (#FCE566), SD proportions 1:1.3 head-to-body ratio, "
+        "slightly pear-shaped round head with EXACTLY two small rounded yellow tuft feathers on the top center of the head, "
+        "tiny triangular orange beak (#F28C38), small stubby yellow wing-arms, tiny orange webbed feet (#F28C38), "
+        "minimalist expressive black dot eyes (or comic ^ ^ / O O shock eyes) with soft pink blush cheeks, "
+        "uniform medium-thick warm dark-brown outlines (#3A2B22, NOT pure black), "
+        "flat 2D cel-shaded Korean webtoon art style with warm pastel tones."
+    ),
+    "world_rule": (
+        "Only Bbiyagi is a yellow chick character; all supporting characters "
+        "(managers, coworkers, customers, college friends) are consistently drawn as simple 2D SD human characters "
+        "with the exact same warm dark-brown outlines (#3A2B22) and flat pastel webtoon shading. "
+        "Do NOT mix other animal characters."
+    ),
+    "negative_rules": (
+        "NO text, NO speech bubbles, NO Korean or English letters inside the image, "
+        "NO watermarks, NO 3D render, NO realistic feathers, NO extra head tufts (always 2), "
+        "NO pure black harsh outlines."
+    ),
+    "outfit_presets": {
+        "part_time_cafe": "wearing a pastel lavender short-sleeve t-shirt (#D8C7EE) under a crisp white tied apron",
+        "part_time_convenience": "wearing a pastel mint collared vest over a white t-shirt with a tiny blank nametag",
+        "campus_daily": "wearing an oversized warm cream hoodie (#F3ECE1) and carrying a dusty-blue canvas backpack",
+        "home_lazy": "wearing cozy light-beige striped pajama top and comfy lounge pants",
+        "office_rookie": "wearing a neat light-blue button-down shirt with a lanyard badge around the neck",
+        "outing_casual": "wearing a soft sage-green knit cardigan over a white tee and small crossbody bag",
+    },
+    "thumbnail_safe_zone": (
+        "4:5 (1080x1350) 캔버스 기준, 프로필 3:4 그리드 크롭 시 좌우 글자 잘림 방지를 위해 "
+        "제목·말풍선 등 핵심 텍스트는 반드시 좌우 100px 안쪽 안전 영역에 배치할 것."
+    ),
+}
+
+ACCOUNT_TO_NICHE = {
+    "yagi_bbi": "character_toon",
+    "home.pick_kr": "living_item",
+    "don.zip_kr": "finance_tip",
+}
+
+BANNED_AI_PHRASES = (
+    "완벽한 해결책",
+    "혁신적인",
+    "삶의 질이 수직 상승",
+    "삶의 질 수직상승",
+    "놓치면 후회하는",
+    "지금 바로 확인해보세요",
+    "여러분, 안녕하세요",
+    "여러분 안녕하세요",
+    "~를 제공합니다",
+    "제공합니다",
+)
+
+BANNED_EXAGGERATED_CLAIMS = (
+    "항균 99.9%",
+    "완벽 살균",
+    "100% 완치",
+    "무조건 빠짐",
+    "무조건 돈 버는",
+    "확정 고수익",
+    "원금 보장",
+    "무조건 수익",
+    "지금 매수",
+    "급등 종목",
+)
+
+FTC_DISCLOSURE_MARKERS = (
+    "#협찬",
+    "#광고",
+    "쿠팡 파트너스",
+    "수수료를 제공받습니다",
+    "수수료를 제공받을 수 있습니다",
+    "브랜드커넥트",
+    "원고료를 제공받아",
+    "제품을 제공받아",
+)
+
+NICHE_GUIDELINES = {
+    "character_toon": {
+        "account": "@yagi_bbi",
+        "name": "@yagi_bbi 삐야기 현실 생존툰 (1단계 숏툰 성장 → 2단계 《청춘일기》 장편)",
+        "target_signal": "DM 공유(친구 태그/전송) + 선택형 댓글 참여",
+        "growth_strategy": (
+            "1단계(팔로워 300→3,000~5,000명): 주 4~5회 단발성 4~6컷 공감·소비 숏툰 + 같은 컷 15초 릴스 병행. "
+            "2단계(5,000명 돌파 후): 프로필 고정 게시물로 《청춘일기》 장편 론칭 및 네이티브 PPL·이모티콘·굿즈 수익화."
+        ),
+        "character_lock": BBIYAGI_CHARACTER_LOCK,
+        "instagram": {
+            "format": "4~6장 캐러셀 (4:5 1080x1350, 본문은 상단·하단 2단 컷 권장, 썸네일 좌우 100px 안전 여백 필수)",
+            "hook_examples": [
+                "퇴근 1분 전 절대 듣고 싶지 않은 말",
+                "월급 들어온 지 3일 만에 사라진 이유",
+                "일을 잘했더니 나만 손해였다",
+            ],
+            "slide_structure": [
+                "1장(썸네일): 2줄 이내(줄당 12자 이하) 상황 훅 + 삐야기 표정 클로즈업 (좌우 100px 안전 여백 준수)",
+                "2~4장(전개): 상단 컷(상황 빌드업) + 하단 컷(반전/감정 폭발 + 나레이션 박스), 말풍선 1개당 20자 이내",
+                "5장(해결/현타): 뼈 때리는 결론 또는 자연스러운 꿀팁·소비 해결(광고 티 금지)",
+                "6장(댓글 유도 CTA): 반드시 '1 vs 2 선택형 댓글 질문' 삽입 (예: '퇴근 1분 전 손님 vs 오픈 10분 전 문 두드리는 손님, 뭐가 더 싫어요? 1 vs 2 👇')",
+            ],
+            "banned_rules": [
+                "단순 감성 일기·교훈적 설교·뜬금없는 정보 나열 금지",
+                "삐야기 외 다른 동물 캐릭터 혼용 금지 (주변 인물은 모두 SD 사람 캐릭터로 통일)",
+                "이미지 안에 AI로 한글 텍스트 직접 생성 금지 (말풍선·제목은 편집/렌더러로 합성)",
+            ],
+            "human_touch": "마지막 캡션에 실제 겪은 1줄 경험담을 넣을 수 있게 [내 한 줄 코멘트] 자리를 남겨 둘 것.",
+        },
+    },
+    "living_item": {
+        "account": "@home.pick_kr",
+        "name": "@home.pick_kr 살림집 | 자취·생활 꿀템 추천 (쿠팡 → 공구 → 협찬 전환형)",
+        "target_signal": "저장(Save) + 댓글 키워드 DM 전환 + 프로필 링크 클릭",
+        "visual_style": (
+            "웜 아이보리(#F6F4EF) + 딥세이지(#2D5A4C) + 자연광 포토퍼스트 에디토리얼 톤. "
+            "불필요한 영문 장식·구분선·중복 라벨 제거, 본문 피처 장은 상단 62% 풀블리드 사진 + 하단 38% 짧은 구어체 텍스트."
+        ),
+        "sourcing_filter": [
+            "가격대 1~5만 원대 (충동구매·공구 최적 구간)",
+            "3초 안에 Before/After가 눈으로 이해되는 생활 문제 해결템",
+            "얼굴 노출 없이 제품 클로즈업·비교표만으로 설득 가능 (색조·패션·먹방 제외)",
+            "주방·욕실·수납·청소·자취 소형가전 우선, 단순 살림 상식만 있는 주제 제외",
+        ],
+        "instagram": {
+            "format": "8장 고정 캐러셀 (4:5 1080x1350, 포토퍼스트 커버 + 2단 비교 카드 + 블러 포토 CTA)",
+            "hook_examples": [
+                "싱크대 물때, 진작 바꿀걸 그랬어요",
+                "자취 5년차가 돈 버리고 정착한 주방 꿀템 3가지",
+                "좁은 원룸 수납, 이거 하나로 정리 끝냈어요",
+            ],
+            "slide_structure": [
+                "1장(풀블리드 포토 커버): 자연광 실사 사진 + 구어체 2줄 훅 (줄당 12자 이내)",
+                "2장(공감 체크): 불편 상황 3가지 (각 30자 이내, 미스와이프 재노출용 서브 훅)",
+                "3~5장(핵심 3가지): 상단 62% 사진 + 하단 번호(01~03)·한 줄 결론·1줄 부연",
+                "6장(좌/우 2단 비교 카드): 기존 방식 vs 추천 제품 3항목 직관 비교",
+                "7장(사기 전 체크): 사이즈·가격대·솔직한 주의사항 3줄 (신뢰도 상승)",
+                "8장(블러 포토 CTA): 저장 유도 + 2~4글자 댓글 키워드 DM 자동 발송 안내",
+            ],
+            "banned_rules": [
+                "AI 보고서체 금지 ('완벽한 해결책', '삶의 질 수직상승', '~를 제공합니다')",
+                "검증 안 된 과장/의료 효능 금지 ('항균 99.9%', '완벽 살균', '영구적')",
+                "캡션 맨 첫 줄('더보기' 이전) 공정위 대가성 문구 누락 금지",
+            ],
+            "human_touch": "실제 자취 5년차가 친구에게 추천하는 구어체 사용 + [실사용 한 줄 평] 자리 확보.",
+        },
+    },
+    "finance_tip": {
+        "account": "@don.zip_kr",
+        "name": "@don.zip_kr 머니집 | 지원금·재테크·생활절약 (고단가 금융·CPA·저장형)",
+        "target_signal": "압도적 저장률 + 공식 신청 링크/비교표 댓글 DM 전환",
+        "visual_style": (
+            "딥네이비(#0F172A) + 트러스트 블루(#1D4ED8) + 클린 화이트(#F7F9FC) 핀테크 에디토리얼 톤. "
+            "1장은 대형 숫자 커버(예: 최대 53%, 연 28만 원), 5장은 연간 절약액 2단 비교 카드."
+        ),
+        "sourcing_filter": [
+            "구체적인 금액·비율·절약액이 숫자로 떨어지는 주제만 선정",
+            "공식 신청처(정부24, 복지로, 홈택스, K-패스 등)와 자격 조건·마감일 확인 필수",
+            "추상적 부자 명언·출처 불명 루머·특정 종목 추천 절대 제외",
+        ],
+        "instagram": {
+            "format": "7장 고정 캐러셀 (4:5 1080x1350, 대형 숫자 커버 + 3단계 요약 + 연간 비교 카드)",
+            "hook_examples": [
+                "최대 53%, 출퇴근 교통비 신청 안 하면 그냥 날려요",
+                "안 챙기면 1년에 30만 원 손해 보는 직장인 환급금",
+                "신청 마감 임박! 청년·직장인 지원금 1분 체크",
+            ],
+            "slide_structure": [
+                "1장(대형 숫자 커버): 핵심 금액/비율 대형 숫자 + 2줄 손실회피 훅",
+                "2장(자격 체크): 해당 대상 체크리스트 3개 (항목당 35자 이내)",
+                "3장(혜택 요약): 대상별 금액·비율 3줄 정리",
+                "4장(신청 방법): 공식 신청처 기준 3단계 초간단 요약",
+                "5장(좌/우 2단 비교): 안 챙겼을 때 vs 챙겼을 때 연간 금액 비교",
+                "6장(주의사항): 탈락·실수하기 쉬운 포인트 3가지",
+                "7장(네이비 CTA): 저장 유도 + 공식 신청처/비교표 DM 발송 키워드(2~4글자)",
+            ],
+            "banned_rules": [
+                "특정 주식·코인 매수 추천, 확정 고수익·원금 보장 등 유사투자자문 위반 표현 절대 금지",
+                "기준 시점·공식 신청처 누락 및 확인 안 된 수치 추정 금지",
+                "제휴 링크 포함 시 캡션 맨 첫 줄 대가성 문구 누락 금지",
+            ],
+            "human_touch": "차분하고 신뢰감 있는 정보 요약체 유지 + 공식 신청처·기준 시점 명시.",
+        },
+    },
+}
+
+
+def build_bbiyagi_prompt(
+    outfit: str,
+    expression: str,
+    scene: str,
+    supporting_characters: str = "",
+) -> dict:
+    presets = BBIYAGI_CHARACTER_LOCK["outfit_presets"]
+    if outfit not in presets:
+        raise ValueError(f"Unknown outfit preset: {outfit}")
+    outfit_desc = presets[outfit]
+    parts = [
+        BBIYAGI_CHARACTER_LOCK["immutable_core"],
+        f"Outfit: {outfit_desc}.",
+        f"Pose & Expression: {expression.strip()}.",
+        f"Scene & Background: {scene.strip()}.",
+    ]
+    if supporting_characters.strip():
+        parts.append(
+            f"Supporting characters: {supporting_characters.strip()} "
+            f"({BBIYAGI_CHARACTER_LOCK['world_rule']})"
+        )
+    else:
+        parts.append(BBIYAGI_CHARACTER_LOCK["world_rule"])
+    parts.append(BBIYAGI_CHARACTER_LOCK["negative_rules"])
+    return {
+        "account": "@yagi_bbi",
+        "outfit": outfit,
+        "outfitDescription": outfit_desc,
+        "masterReferenceSheet": "assets/bbiyagi-master-sheet.jpg",
+        "assembledPrompt": " ".join(parts),
+        "thumbnailSafeZone": BBIYAGI_CHARACTER_LOCK["thumbnail_safe_zone"],
+    }
+
+
+def validate_draft_guardrails(
+    account: str,
+    title: str,
+    caption: str,
+    slides: list[str] | None = None,
+    monetization_type: str = "organic",
+    uses_ai_media: bool = False,
+) -> dict:
+    norm_account = account.lstrip("@").strip().lower()
+    niche = ACCOUNT_TO_NICHE.get(norm_account)
+    violations: list[dict] = []
+    suggestions: list[str] = []
+
+    if not niche:
+        violations.append({
+            "gate": "account_identity",
+            "severity": "error",
+            "message": f"지원하지 않는 계정입니다: {account} (허용: yagi_bbi, home.pick_kr, don.zip_kr)",
+        })
+
+    slides = slides or []
+    full_text = "\n".join([title, caption, *slides])
+
+    # Gate 1: Title length & 3:4 grid crop safe-zone check
+    title_lines = [line.strip() for line in title.strip().splitlines() if line.strip()]
+    if len(title_lines) > 2:
+        violations.append({
+            "gate": "layout_safe_zone",
+            "severity": "warning",
+            "message": f"썸네일 제목이 {len(title_lines)}줄입니다. 2줄 이내로 줄여야 모바일/그리드에서 잘리지 않습니다.",
+        })
+    if any(len(line) > 15 for line in title_lines):
+        violations.append({
+            "gate": "layout_safe_zone",
+            "severity": "warning",
+            "message": "썸네일 제목 중 15자를 초과하는 줄이 있습니다. 줄당 12~14자 이내로 축약하세요.",
+        })
+
+    # Gate 2: Banned AI phrases
+    found_ai = [p for p in BANNED_AI_PHRASES if p in full_text]
+    if found_ai:
+        violations.append({
+            "gate": "human_tone",
+            "severity": "warning",
+            "message": f"AI 티 나는 금지 표현이 감지되었습니다: {', '.join(found_ai)}",
+        })
+        suggestions.append("보고서체 대신 자연스러운 한국인 구어체('진작 바꿀걸 그랬어요', '은근히 귀찮잖아요')로 교체하세요.")
+
+    # Gate 3: Exaggerated / medical / illegal financial claims
+    found_claims = [p for p in BANNED_EXAGGERATED_CLAIMS if p in full_text]
+    if found_claims:
+        violations.append({
+            "gate": "policy_risk",
+            "severity": "error",
+            "message": f"섀도우밴·표시광고법·유사투자자문 위험 표현 감지: {', '.join(found_claims)}",
+        })
+
+    # Gate 4: FTC first-line disclosure check
+    first_line = next((line.strip() for line in caption.splitlines() if line.strip()), "")
+    if monetization_type in ("affiliate", "sponsored", "group_buy"):
+        if not any(marker in first_line for marker in FTC_DISCLOSURE_MARKERS):
+            violations.append({
+                "gate": "ftc_compliance",
+                "severity": "error",
+                "message": "수익형(제휴/협찬/공구) 게시물인데 캡션 맨 첫 줄('더보기' 이전)에 공정위 대가성 문구가 없습니다.",
+            })
+            if monetization_type == "affiliate":
+                suggestions.append("캡션 첫 줄에 '이 포스팅은 쿠팡 파트너스(또는 제휴 마케팅) 활동의 일환으로 일정액의 수수료를 제공받습니다.'를 추가하세요.")
+            else:
+                suggestions.append("캡션 첫 줄에 '#협찬' 또는 '#광고' 표기를 추가하세요.")
+
+    # Gate 5: Account-specific conversion & engagement checks
+    if norm_account == "yagi_bbi":
+        if "?" not in full_text and "vs" not in full_text.lower() and "댓글" not in full_text:
+            violations.append({
+                "gate": "engagement_cta",
+                "severity": "warning",
+                "message": "@yagi_bbi 마지막 컷/캡션에 댓글을 유도하는 질문('1 vs 2' 선택형 질문 등)이 없습니다.",
+            })
+            suggestions.append("마지막 컷에 가볍게 고를 수 있는 '1 vs 2 선택형 댓글 질문'을 추가하세요.")
+    elif norm_account in ("home.pick_kr", "don.zip_kr"):
+        if "댓글" not in full_text and "DM" not in full_text.upper() and "저장" not in full_text:
+            violations.append({
+                "gate": "conversion_cta",
+                "severity": "warning",
+                "message": f"@{norm_account} 게시물에 저장 또는 댓글 키워드 DM 전환 CTA가 누락되었습니다.",
+            })
+            suggestions.append("마지막 장과 캡션에 2~4글자 댓글 키워드 DM 자동화 유도를 넣으세요.")
+        if norm_account == "don.zip_kr":
+            if not re.search(r"\d+", title):
+                violations.append({
+                    "gate": "finance_hook",
+                    "severity": "warning",
+                    "message": "@don.zip_kr 썸네일 제목에 구체적 숫자(금액·비율·기한)가 없습니다.",
+                })
+
+    if uses_ai_media:
+        suggestions.append("AI 생성 이미지/영상이 포함되었으므로 Instagram 업로드 시 고급 설정에서 'AI 정보(AI Info)' 라벨을 활성화하세요.")
+
+    has_error = any(v["severity"] == "error" for v in violations)
+    has_warning = any(v["severity"] == "warning" for v in violations)
+    status = "REJECT" if has_error else ("REWRITE" if has_warning else "PASS")
+
+    return {
+        "status": status,
+        "account": f"@{norm_account}" if norm_account else account,
+        "niche": niche or "unknown",
+        "violationCount": len(violations),
+        "violations": violations,
+        "fixSuggestions": suggestions,
+        "aiInfoLabelRequired": uses_ai_media,
+    }
