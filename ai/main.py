@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import timedelta
 from pathlib import Path
 from urllib.error import URLError
+from urllib.parse import parse_qs
 from urllib.request import urlopen
 from uuid import UUID
 
@@ -38,8 +39,13 @@ class McpTransport:
         if personal_key:
             headers = dict(scope.get("headers") or [])
             auth = headers.get(b"authorization", b"").decode("latin-1").strip()
+            token = ""
             if auth.lower().startswith("bearer "):
                 token = auth[7:].strip()
+            else:
+                qs = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+                token = (qs.get("token") or [""])[0].strip()
+            if token:
                 authorized = hmac.compare_digest(personal_key, token)
         token_ctx = personal_authorized.set(authorized)
         try:
