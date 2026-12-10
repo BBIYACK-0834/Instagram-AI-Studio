@@ -1195,3 +1195,35 @@ async def call_tool(name: str, arguments: dict):
 
 manager = StreamableHTTPSessionManager(app=server, json_response=True, stateless=True,
                                       max_request_body_size=96 * 1024)
+
+# Pure standard MCP server without ChatGPT Apps SDK UI widget metadata (ui://, openai/outputTemplate).
+# Exposed on /mcp-lite and /mcp-lite/t/{token} so ChatGPT treats it as a standard MCP connector
+# and keeps built-in image generation available in the same chat session.
+WIDGET_ONLY_TOOLS = frozenset({"prepare_studio_image_publish", "confirm_studio_image_publish"})
+lite_server = Server("삐야기 Studio 자동화")
+
+
+@lite_server.list_tools()
+async def lite_tools() -> list[types.Tool]:
+    return [tool for tool in await tools() if tool.name not in WIDGET_ONLY_TOOLS]
+
+
+@lite_server.list_prompts()
+async def lite_prompts() -> list[types.Prompt]:
+    return await list_prompts()
+
+
+@lite_server.get_prompt()
+async def lite_get_prompt(name: str, arguments: dict[str, str] | None = None) -> types.GetPromptResult:
+    return await get_prompt(name, arguments)
+
+
+@lite_server.call_tool()
+async def lite_call_tool(name: str, arguments: dict | None = None) -> types.CallToolResult:
+    if name in WIDGET_ONLY_TOOLS:
+        raise ValueError("Unknown tool")
+    return await call_tool(name, arguments or {})
+
+
+lite_manager = StreamableHTTPSessionManager(app=lite_server, json_response=True, stateless=True,
+                                            max_request_body_size=96 * 1024)

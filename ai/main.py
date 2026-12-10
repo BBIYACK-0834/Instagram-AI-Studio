@@ -19,6 +19,7 @@ from work_mcp import (
     TransferError,
     as_jpeg,
     encode_attachment,
+    lite_manager,
     manager,
     personal_authorized,
 )
@@ -26,7 +27,7 @@ from work_mcp import (
 
 @asynccontextmanager
 async def lifespan(_app):
-    async with manager.run():
+    async with manager.run(), lite_manager.run():
         yield
 
 
@@ -34,14 +35,19 @@ app = FastAPI(title="Instagram AI Studio Worker", version="0.4.0", lifespan=life
 
 
 class McpTransport:
+    def __init__(self, session_manager, base_path: str = "/mcp"):
+        self.session_manager = session_manager
+        self.base_path = base_path
+        self.token_prefix = f"{base_path}/t/"
+
     async def __call__(self, scope, receive, send):
         personal_key = os.getenv("STUDIO_MCP_PERSONAL_TOKEN", "")
         authorized = False
         raw_path = scope.get("path", "")
         path_token = ""
-        if raw_path.startswith("/mcp/t/"):
-            path_token = raw_path[len("/mcp/t/"):].strip("/")
-            scope = {**scope, "path": "/mcp"}
+        if raw_path.startswith(self.token_prefix):
+            path_token = raw_path[len(self.token_prefix):].strip("/")
+            scope = {**scope, "path": self.base_path}
         if personal_key:
             headers = dict(scope.get("headers") or [])
             auth = headers.get(b"authorization", b"").decode("latin-1").strip()
@@ -57,13 +63,15 @@ class McpTransport:
                 authorized = hmac.compare_digest(personal_key, token)
         token_ctx = personal_authorized.set(authorized)
         try:
-            await manager.handle_request(scope, receive, send)
+            await self.session_manager.handle_request(scope, receive, send)
         finally:
             personal_authorized.reset(token_ctx)
 
 
-app.add_route("/mcp", McpTransport(), methods=["GET", "POST", "DELETE"])
-app.add_route("/mcp/t/{token}", McpTransport(), methods=["GET", "POST", "DELETE"])
+app.add_route("/mcp", McpTransport(manager, "/mcp"), methods=["GET", "POST", "DELETE"])
+app.add_route("/mcp/t/{token}", McpTransport(manager, "/mcp"), methods=["GET", "POST", "DELETE"])
+app.add_route("/mcp-lite", McpTransport(lite_manager, "/mcp-lite"), methods=["GET", "POST", "DELETE"])
+app.add_route("/mcp-lite/t/{token}", McpTransport(lite_manager, "/mcp-lite"), methods=["GET", "POST", "DELETE"])
 
 MEDIA_ROOT = Path(os.getenv("STUDIO_MEDIA_ROOT", "/tmp/studio-media"))
 

@@ -6,33 +6,33 @@ import re
 BBIYAGI_CHARACTER_LOCK = {
     "name": "삐야기",
     "account": "yagi_bbi",
+    "style_reference_asset": "ai/assets/bbiyagi-style-reference.jpg",
     "immutable_core": (
-        "Consistent 2D Korean Instatoon chibi chick character named Bbiyagi: "
-        "lemon-butter yellow round chubby body (#FCE566), SD proportions 1:1.3 head-to-body ratio, "
-        "slightly pear-shaped round head with EXACTLY two small rounded yellow tuft feathers on the top center of the head, "
-        "tiny triangular orange beak (#F28C38), small stubby yellow wing-arms, tiny orange webbed feet (#F28C38), "
-        "minimalist expressive black dot eyes (or comic ^ ^ / O O shock eyes) with soft pink blush cheeks, "
-        "uniform medium-thick warm dark-brown outlines (#3A2B22, NOT pure black), "
-        "flat 2D cel-shaded Korean webtoon art style with warm pastel tones."
+        "Authentic hand-drawn Korean minimal doodle Instatoon style on a PURE PLAIN WHITE (#FFFFFF) background. "
+        "Main character Bbiyagi: cute chubby round butter-yellow chick (#FDE68A) with EXACTLY two thin curved hair-like tuft strokes on top center of head, "
+        "tiny black dot eyes (or simple ^ ^ / > < comic eyes), soft pink oval cheek blush, tiny orange beak, stubby yellow arms and feet. "
+        "Slightly organic uniform dark-brown felt-tip pen outlines (#3B2E28), 100% FLAT matte pastel solid fills with ZERO shading, ZERO gradients, and ZERO lighting effects."
     ),
     "world_rule": (
-        "Only Bbiyagi is a yellow chick character; all supporting characters "
-        "(managers, coworkers, customers, college friends) are consistently drawn as simple 2D SD human characters "
-        "with the exact same warm dark-brown outlines (#3A2B22) and flat pastel webtoon shading. "
-        "Do NOT mix other animal characters."
+        "Only Bbiyagi is a yellow chick. All supporting characters (college friends, parents, professors, coworkers) are drawn as "
+        "ultra-simple 2-head-tall Korean doodle humans with simple black dot eyes, soft pink blush, messy-cute short brown/dark hair, "
+        "and muted grey/cream casual sweatshirts or hoodies. "
+        "Panels sit on a pure white (#FFFFFF) background with thin rounded-corner dark-brown borders, horizontal thin divider line for 2-cut splits, "
+        "minimal 1-2 flat props max (e.g., plain grey laptop, door '301', paper timetable, simple KakaoTalk bubble), "
+        "and a clean white rounded-rectangle narration box at the bottom. Zero cluttered backgrounds."
     ),
     "negative_rules": (
-        "NO text, NO speech bubbles, NO Korean or English letters inside the image, "
-        "NO watermarks, NO 3D render, NO realistic feathers, NO extra head tufts (always 2), "
-        "NO pure black harsh outlines."
+        "NO detailed room backgrounds, NO bookshelves, NO windows with scenery, NO cherry-blossom borders, NO top episode banners, "
+        "NO sunlight beams or god-rays, NO airbrush shading, NO gradients, NO 3D gloss, NO yellow sparkle clusters, "
+        "NO realistic details, NO middle-aged looking college friends."
     ),
     "outfit_presets": {
-        "part_time_cafe": "wearing a pastel lavender short-sleeve t-shirt (#D8C7EE) under a crisp white tied apron",
-        "part_time_convenience": "wearing a pastel mint collared vest over a white t-shirt with a tiny blank nametag",
-        "campus_daily": "wearing an oversized warm cream hoodie (#F3ECE1) and carrying a dusty-blue canvas backpack",
-        "home_lazy": "wearing cozy light-beige striped pajama top and comfy lounge pants",
-        "office_rookie": "wearing a neat light-blue button-down shirt with a lanyard badge around the neck",
-        "outing_casual": "wearing a soft sage-green knit cardigan over a white tee and small crossbody bag",
+        "part_time_cafe": "wearing a pastel lavender short-sleeve tee under a simple flat white apron",
+        "part_time_convenience": "wearing a flat pastel mint vest over a white tee",
+        "campus_daily": "wearing a simple flat cream hoodie (#FAF7F0) and muted grey backpack (#A3A3A3)",
+        "home_lazy": "wearing simple flat beige/pink cozy loungewear or tucked under a pastel pink blanket",
+        "office_rookie": "wearing a flat light-blue shirt with a simple lanyard",
+        "outing_casual": "wearing a flat sage-green cardigan over a white tee",
     },
     "thumbnail_safe_zone": (
         "4:5 (1080x1350) 캔버스 기준, 프로필 3:4 그리드 크롭 시 좌우 글자 잘림 방지를 위해 "
