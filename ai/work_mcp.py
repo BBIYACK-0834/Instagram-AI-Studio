@@ -114,10 +114,13 @@ def studio(path: str, body: dict) -> dict:
 def check_url(value: str) -> None:
     try:
         url = urlsplit(value)
-        host = url.hostname or ""
+        host = (url.hostname or "").lower()
         extra = {item.strip().lower() for item in os.getenv("STUDIO_WORK_FILE_HOSTS", "").split(",") if item.strip()}
-        official = host.endswith(".oaiusercontent.com") or bool(re.fullmatch(
-            r"(?:oaisdmntpr|oaisdsorpr)[a-z0-9]*\.blob\.core\.windows\.net", host))
+        official = (
+            host.endswith(".oaiusercontent.com")
+            or host.endswith(".openai.com")
+            or bool(re.fullmatch(r"oai[a-z0-9-]*\.blob\.core\.windows\.net", host))
+        )
         if (len(value) <= 8192 and url.scheme == "https" and url.port in (443, None)
                 and not url.username and not url.password and not url.fragment and (official or host in extra)):
             return

@@ -6,7 +6,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt \
     && playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright
-COPY main.py work_mcp.py content_guardrails.py carousel_renderer.py link_hub.py work_publish.html ./
+COPY main.py work_mcp.py content_guardrails.py carousel_renderer.py link_hub.py gpt_actions.py work_publish.html ./
+COPY assets ./assets
 RUN mkdir -p /var/lib/studio-media && chown 10001:10001 /var/lib/studio-media
 ENV STUDIO_MEDIA_ROOT=/var/lib/studio-media
 USER 10001:10001

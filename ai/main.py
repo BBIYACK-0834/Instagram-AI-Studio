@@ -12,6 +12,7 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from gpt_actions import router as gpt_actions_router
 from link_hub import record_click_and_get_url, render_hub_html, render_hub_index_html
 from work_mcp import (
     MAX_DIRECT_UPLOAD,
@@ -31,7 +32,8 @@ async def lifespan(_app):
         yield
 
 
-app = FastAPI(title="Instagram AI Studio Worker", version="0.4.0", lifespan=lifespan)
+app = FastAPI(title="Instagram AI Studio Worker", version="0.5.0", lifespan=lifespan)
+app.include_router(gpt_actions_router)
 
 
 class McpTransport:
