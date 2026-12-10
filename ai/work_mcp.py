@@ -39,13 +39,19 @@ MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
 MAX_JPEG = 4 * 1024 * 1024
 IMAGE_FIELDS = ("image", *(f"image_{page}" for page in range(2, 11)))
 ATTACHMENT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "download_url": {"type": "string"}, "file_id": {"type": "string"},
-        "mime_type": {"type": "string"}, "file_name": {"type": "string"},
-    },
-    "required": ["download_url", "file_id"],
-    "additionalProperties": False,
+    "anyOf": [
+        {"type": "string", "description": "이 대화에서 생성했거나 첨부한 이미지 파일 참조(file_id)"},
+        {
+            "type": "object",
+            "properties": {
+                "download_url": {"type": "string"},
+                "download_link": {"type": "string"},
+                "file_id": {"type": "string"},
+                "mime_type": {"type": "string"},
+                "file_name": {"type": "string"},
+            },
+        },
+    ],
 }
 WORK_IMAGE_FORMATS = ("PNG", "JPEG", "WEBP", "AVIF", "HEIF", "GIF", "BMP", "TIFF")
 APP_URI = "ui://studio/work-publish.html"
@@ -192,13 +198,13 @@ async def tools() -> list[types.Tool]:
     ), types.Tool(
         name="save_studio_image_draft",
         title="삐야기 Studio에 이미지 초안 저장",
-        description=("사용자가 선택한 이미지 1~10장과 캡션을 Studio 초안함에 저장합니다. "
-                     "첫 장은 image, 이후 이미지는 image_2부터 원하는 게시 순서대로 전달합니다. "
-                     "여러 장은 캐러셀 초안 한 건이 되며, 저장 시에는 게시하거나 예약하지 않습니다."),
+        description=("이 대화에서 생성했거나 사용자가 첨부한 이미지 1~10장과 캡션을 Studio 초안함에 저장합니다. "
+                     "첫 장은 image, 이후 이미지는 image_2~image_10에 게시 순서대로 파일 참조를 전달합니다. "
+                     "여러 장은 인스타그램 캐러셀 초안 한 건으로 묶여 저장됩니다."),
         inputSchema={
             "type": "object",
             "properties": {
-                **{field: dict(ATTACHMENT_SCHEMA, description=f"게시 순서 {page}번째 사용자 첨부 이미지")
+                **{field: {**ATTACHMENT_SCHEMA, "description": f"게시 순서 {page}번째 생성/첨부 이미지 파일 참조"}
                    for page, field in enumerate(IMAGE_FIELDS, start=1)},
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200},
                 "title": {"type": "string", "maxLength": 150},
@@ -227,7 +233,7 @@ async def tools() -> list[types.Tool]:
             "properties": {
                 "title": {"type": "string", "minLength": 1, "maxLength": 100},
                 "body": {"type": "string", "minLength": 1, "maxLength": 24000},
-                "image": dict(ATTACHMENT_SCHEMA, description="본문 끝에 첨부할 선택 이미지 1장"),
+                "image": {**ATTACHMENT_SCHEMA, "description": "본문 끝에 첨부할 선택 이미지 1장"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
             "required": ["title", "body"],
@@ -436,9 +442,9 @@ async def tools() -> list[types.Tool]:
                 },
                 "title": {"type": "string", "minLength": 1, "maxLength": 150, "description": "초안함 관리용 제목"},
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200, "description": "인스타그램 캡션 본문 (수익형은 첫 줄 공정위 문구 필수)"},
-                "photo_1": dict(ATTACHMENT_SCHEMA, description="선택: 1번 실사 사진 또는 삐야기 커버 일러스트 (photo_slot='photo_1')"),
-                "photo_2": dict(ATTACHMENT_SCHEMA, description="선택: 2번 실사 디테일 사진 또는 일러스트 (photo_slot='photo_2')"),
-                "photo_3": dict(ATTACHMENT_SCHEMA, description="선택: 3번 추가 사진 또는 일러스트 (photo_slot='photo_3')"),
+                "photo_1": {**ATTACHMENT_SCHEMA, "description": "선택: 1번 생성/첨부 실사 사진 또는 커버 일러스트 (photo_slot='photo_1')"},
+                "photo_2": {**ATTACHMENT_SCHEMA, "description": "선택: 2번 생성/첨부 실사 디테일 사진 또는 일러스트 (photo_slot='photo_2')"},
+                "photo_3": {**ATTACHMENT_SCHEMA, "description": "선택: 3번 생성/첨부 추가 사진 또는 일러스트 (photo_slot='photo_3')"},
                 "link": {
                     "type": "object",
                     "description": "선택(권장): 게시물 저장과 동시에 프로필 링크 허브(/l/{account})에 자동 등록할 실제 URL 정보. 지정하면 링크 등록 후 부여된 번호('프로필 링크 [01번] 바로 보기')를 마지막 CTA 슬라이드에 자동 반영합니다.",
@@ -784,12 +790,26 @@ def resolve_auth(code: str | None, personal: bool, missing_msg: str, account: st
     raise TransferError(missing_msg)
 
 
+def _extract_file_url(val) -> str:
+    if isinstance(val, dict):
+        url = (val.get("download_url") or val.get("download_link") or val.get("url") or "").strip()
+        if url:
+            return url
+    elif isinstance(val, str) and val.strip().startswith("https://"):
+        return val.strip()
+    raise TransferError(
+        "이미지 다운로드 주소가 전달되지 않았습니다. 이 대화에서 생성한 이미지의 파일 참조(file_id) 또는 사용자가 첨부한 이미지를 선택해 주세요."
+    )
+
+
 def save_image(arguments: dict, personal: bool) -> dict:
     auth = resolve_auth(arguments.get("draft_code"), personal,
                         "전송 코드(draft_code) 또는 개인용 Bearer 토큰이 필요합니다.",
                         arguments.get("account", ""))
     studio("/check", auth)
-    urls = [arguments[field]["download_url"] for field in IMAGE_FIELDS if field in arguments]
+    urls = [_extract_file_url(arguments[field]) for field in IMAGE_FIELDS if arguments.get(field)]
+    if not urls:
+        raise TransferError("저장할 이미지가 없습니다.")
     with ThreadPoolExecutor(max_workers=4) as pool:
         jpegs = list(pool.map(encode_attachment, urls))
     saved = studio("", {
@@ -864,8 +884,8 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     photo_bytes: dict[str, bytes] = {}
     for slot in ("photo_1", "photo_2", "photo_3"):
         item = arguments.get(slot)
-        if item and item.get("download_url"):
-            photo_bytes[slot] = as_jpeg(download(item["download_url"]))
+        if item:
+            photo_bytes[slot] = as_jpeg(download(_extract_file_url(item)))
     pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
     saved = studio("", {
@@ -896,8 +916,8 @@ def save_naver_draft(arguments: dict, personal: bool) -> dict:
         "image": None,
         "imageType": None,
     }
-    if "image" in arguments and arguments["image"]:
-        payload["image"] = encode_attachment(arguments["image"]["download_url"])
+    if arguments.get("image"):
+        payload["image"] = encode_attachment(_extract_file_url(arguments["image"]))
         payload["imageType"] = "image/jpeg"
     saved = studio("/naver-draft", payload)
     return {"draftId": str(UUID(saved["draftId"])), "status": "NAVER_DRAFT"}
