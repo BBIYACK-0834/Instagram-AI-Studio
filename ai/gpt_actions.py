@@ -408,8 +408,8 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                             "name": "sheet_layout",
                             "in": "query",
                             "required": False,
-                            "description": "선택: 한 판 다중 컷 시트로 그릴 때 격자 지정 (예: 5x2, 2x2, single)",
-                            "schema": {"type": "string", "enum": ["single", "5x2", "2x2"]},
+                            "description": "기본값 single(인스타에 바로 올릴 낱장 4:5 슬라이드 1장씩 개별 생성)",
+                            "schema": {"type": "string", "enum": ["single", "2x2", "5x2"]},
                         },
                     ],
                     "responses": {
@@ -837,7 +837,7 @@ def action_bbiyagi_prompt(
     expression: str = Query(...),
     scene: str = Query(...),
     supporting_characters: str = Query(default=""),
-    sheet_layout: str = Query(default="5x2"),
+    sheet_layout: str = Query(default="single"),
     token: str = "",
 ) -> dict:
     _verify_personal_auth(request, token)
@@ -851,20 +851,25 @@ def action_bbiyagi_prompt(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
-    layout_hint = ""
-    if sheet_layout == "5x2":
+    if sheet_layout == "single":
+        layout_hint = (
+            " [SINGLE 4:5 INSTAGRAM SLIDE]: Generate ONE individual ready-to-post vertical portrait slide for this single page only "
+            "(NEVER draw a multi-page grid or contact sheet!). Frame the page inside ONE thin dark-brown (#3B2E28) rounded-rectangle border "
+            "on a pure white (#FFFFFF) canvas (use one thin horizontal divider line only if this page has top and bottom sub-cuts), "
+            "with clean hand-drawn Korean speech bubbles and an optional white rounded-rectangle narration box at the bottom."
+        )
+    elif sheet_layout == "5x2":
         layout_hint = (
             " [5x2 GRID SHEET LAYOUT]: Draw ALL 10 panels on ONE wide 3:2 landscape pure-white (#FFFFFF) canvas "
-            "arranged in a strict 5 columns x 2 rows grid (top row: panels 1-5 left-to-right; bottom row: panels 6-10 left-to-right). "
-            "Separate every panel with a clean 24px pure-white (#FFFFFF) gutter and enclose each panel in a thin dark-brown (#3B2E28) rounded border. "
-            "Keep Bbiyagi's round butter-yellow body (#FDE68A) and 2 thin top tuft strokes 100% identical across all 10 panels."
+            "arranged in a strict 5 columns x 2 rows grid, separated by 24px pure-white (#FFFFFF) gutters."
         )
     elif sheet_layout == "2x2":
         layout_hint = (
             " [2x2 GRID SHEET LAYOUT]: Draw 4 panels on ONE 4:5 portrait pure-white (#FFFFFF) canvas "
-            "arranged in a strict 2 columns x 2 rows grid (top-left, top-right, bottom-left, bottom-right). "
-            "Separate every panel with a clean 28px pure-white (#FFFFFF) gutter and enclose each panel in a thin dark-brown (#3B2E28) rounded border."
+            "arranged in a strict 2 columns x 2 rows grid, separated by 28px pure-white (#FFFFFF) gutters."
         )
+    else:
+        layout_hint = ""
     if layout_hint:
         res["sheetLayout"] = sheet_layout
         res["assembledPrompt"] = res["assembledPrompt"] + layout_hint

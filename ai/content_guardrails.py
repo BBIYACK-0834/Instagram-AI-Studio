@@ -17,9 +17,10 @@ BBIYAGI_CHARACTER_LOCK = {
         "Only Bbiyagi is a yellow chick. All supporting characters (college friends, parents, professors, coworkers) are drawn as "
         "ultra-simple 2-head-tall Korean doodle humans with simple black dot eyes, soft pink blush, messy-cute short brown/dark hair, "
         "and muted grey/cream casual sweatshirts or hoodies. "
-        "Panels sit on a pure white (#FFFFFF) background with thin rounded-corner dark-brown borders, horizontal thin divider line for 2-cut splits, "
+        "Each image is ONE individual 4:5 vertical Instagram slide ready to post directly (do NOT combine multiple pages into a multi-column contact sheet). "
+        "The slide sits on a pure white (#FFFFFF) background enclosed by ONE thin rounded-corner dark-brown (#3B2E28) outer frame (with one horizontal thin divider line only when the page has top/bottom sub-cuts), "
         "minimal 1-2 flat props max (e.g., plain grey laptop, door '301', paper timetable, simple KakaoTalk bubble), "
-        "and a clean white rounded-rectangle narration box at the bottom. Zero cluttered backgrounds."
+        "clean white hand-drawn speech bubbles, and a clean white rounded-rectangle narration box at the bottom. Zero cluttered backgrounds."
     ),
     "negative_rules": (
         "NO detailed room backgrounds, NO bookshelves, NO windows with scenery, NO cherry-blossom borders, NO top episode banners, "
