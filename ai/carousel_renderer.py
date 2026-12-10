@@ -241,6 +241,59 @@ html, body {{
   color: {t['textSecondary']};
   text-align: center;
 }}
+.toon-2wrap {{
+  width: 1080px;
+  height: 1350px;
+  background: {t['bgPrimary']};
+  padding: 96px 64px 96px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}}
+.toon-2box {{
+  flex: 1;
+  position: relative;
+  border-radius: 20px;
+  border: 3.5px solid #3A2B22;
+  overflow: hidden;
+  background: #FFFFFF;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}}
+.toon-2box img {{
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}}
+.toon-2bubble {{
+  position: relative;
+  z-index: 2;
+  margin: 18px 22px;
+  padding: 18px 24px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 2.5px solid #3A2B22;
+  font-size: 28px;
+  line-height: 1.4;
+  font-weight: 700;
+  color: {t['textPrimary']};
+  text-align: center;
+  word-break: keep-all;
+}}
+.toon-2narr {{
+  padding: 22px 28px;
+  border-radius: 16px;
+  background: #FFFFFF;
+  border: 3px solid #3A2B22;
+  font-size: 27px;
+  font-weight: 700;
+  color: {t['textPrimary']};
+  text-align: center;
+  word-break: keep-all;
+}}
 .toon-cta {{
   width: 1080px;
   height: 1350px;
@@ -278,6 +331,29 @@ html, body {{
 .clean-list {{ display: flex; flex-direction: column; border-top: 1.5px solid {t['textPrimary']}; }}
 .clean-row {{ display: flex; align-items: flex-start; gap: 28px; padding: 36px 4px; border-bottom: 1px solid {t['subtleBorder']}; font-size: 30px; line-height: 1.56; font-weight: 400; color: {t['textPrimary']}; letter-spacing: -0.02em; word-break: keep-all; }}
 .clean-idx {{ font-family: 'Noto Serif CJK KR', serif; font-size: 26px; font-weight: 700; color: {t['accent']}; min-width: 38px; padding-top: 4px; }}
+.honest-box {{
+  margin-top: 8px;
+  padding: 28px 32px;
+  border-radius: 18px;
+  background: {t['bgSecondary']};
+  border-left: 5px solid #B85D47;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}}
+.honest-lbl {{
+  font-size: 21px;
+  font-weight: 800;
+  color: #B85D47;
+  letter-spacing: -0.01em;
+}}
+.honest-txt {{
+  font-size: 26px;
+  line-height: 1.5;
+  font-weight: 500;
+  color: {t['textPrimary']};
+  word-break: keep-all;
+}}
 
 .compare-wrap {{ width: 1080px; height: 1350px; padding: 128px 72px 128px 72px; display: flex; flex-direction: column; justify-content: space-between; gap: 44px; }}
 .compare-title {{ font-size: 58px; line-height: 1.26; font-weight: 700; letter-spacing: -0.038em; color: {t['textPrimary']}; word-break: keep-all; }}
@@ -360,6 +436,20 @@ def _render_slide_html(
         img_block = f"<div class='toon-frame' style='max-height:600px;'><img src='{photo_uri}' /></div>" if photo_uri else ""
         inner = f"<div class='toon-panel'><div>{spk_html}<div class='toon-panel-title' style='margin-top:12px;'>{title_html}</div></div>{img_block}{dlg_html}{narr_html}</div>"
 
+    elif stype == "toon_2panel":
+        photo_uri_2 = photos.get(slide.get("photo_slot_2", ""), "")
+        top_img = f"<img src='{photo_uri}' />" if photo_uri else ""
+        bot_img = f"<img src='{photo_uri_2}' />" if photo_uri_2 else ""
+        top_dlg = f"<div class='toon-2bubble'>{_esc(slide.get('topDialogue') or slide.get('title'))}</div>"
+        bot_dlg = f"<div class='toon-2bubble'>{_esc(slide.get('bottomDialogue') or slide.get('dialogue'))}</div>" if (slide.get("bottomDialogue") or slide.get("dialogue")) else ""
+        narr_html = f"<div class='toon-2narr'>{_esc(slide.get('narration'))}</div>" if slide.get("narration") else ""
+        inner = (
+            f"<div class='toon-2wrap'>"
+            f"<div class='toon-2box'>{top_img}{top_dlg}</div>"
+            f"<div class='toon-2box'>{bot_img}{bot_dlg}</div>"
+            f"{narr_html}</div>"
+        )
+
     elif stype == "toon_cta":
         title_html = _fmt_hl(slide.get("title"), slide.get("highlight"), "hl")
         sub_html = f"<div class='feature-sub' style='text-align:center;'>{_fmt_hl(slide.get('subtitle'), '', 'hl')}</div>" if slide.get("subtitle") else ""
@@ -415,7 +505,13 @@ def _render_slide_html(
         rows = ""
         for k, bullet in enumerate(slide.get("bullets") or [], start=1):
             rows += f"<div class='clean-row'><div class='clean-idx'>{k:02d}</div><div>{_esc(bullet)}</div></div>"
-        inner = f"<div class='sheet-wrap'><div class='sheet-title'>{title_html}</div><div class='clean-list'>{rows}</div></div>"
+        honest = (slide.get("honestCon") or "").strip()
+        honest_html = (
+            f"<div class='honest-box'><div class='honest-lbl'>솔직한 주의사항 · 단점 체크</div>"
+            f"<div class='honest-txt'>{_esc(honest)}</div></div>"
+            if honest else ""
+        )
+        inner = f"<div class='sheet-wrap'><div class='sheet-title'>{title_html}</div><div class='clean-list'>{rows}</div>{honest_html}</div>"
 
     top_cls = "page-num light" if is_dark_top else "page-num"
     bot_cls = "brand-mark light" if is_dark_bottom else "brand-mark"

@@ -75,6 +75,19 @@ BANNED_EXAGGERATED_CLAIMS = (
     "급등 종목",
 )
 
+BANNED_INFORMAL_ENDINGS = (
+    "한번 봐",
+    "해봐",
+    "써봐",
+    "사봐",
+    "올려봐",
+    "챙겨봐",
+    "비교해봐",
+    "비워보자",
+    "정리해봐",
+    "확인해봐",
+)
+
 FTC_DISCLOSURE_MARKERS = (
     "#협찬",
     "#광고",
@@ -90,11 +103,29 @@ NICHE_GUIDELINES = {
     "character_toon": {
         "account": "@yagi_bbi",
         "name": "@yagi_bbi 삐야기 현실 생존툰 (1단계 숏툰 성장 → 2단계 《청춘일기》 장편)",
-        "target_signal": "DM 공유(친구 태그/전송) + 선택형 댓글 참여",
+        "target_signal": "DM 공유(친구 태그/전송) + 토론형 댓글 참여",
         "growth_strategy": (
-            "1단계(팔로워 300→3,000~5,000명): 주 4~5회 단발성 4~6컷 공감·소비 숏툰 + 같은 컷 15초 릴스 병행. "
+            "1단계(팔로워 300→3,000~5,000명): 주 4~5회 단발성 4~6컷 공감·소비 숏툰 + 같은 컷 15초 릴스툰 병행. "
             "2단계(5,000명 돌파 후): 프로필 고정 게시물로 《청춘일기》 장편 론칭 및 네이티브 PPL·이모티콘·굿즈 수익화."
         ),
+        "fast_10k_hooks": [
+            "[급발진/상황 제시] 퇴근 1분 전 절대 듣고 싶지 않은 말",
+            "[유형 저격] 일요일 밤마다 가슴 답답한 K-직장인 특징",
+            "[결말 숨김/오픈루프] 상사한테 이 소리 듣고 진짜 그만둘 뻔했어요",
+            "[짠내 소비 공감] 분명 큰 건 안 샀는데 월급이 3일 만에 사라진 이유",
+            "[도발/토론 유도] 솔직히 이건 내가 예민한 거 아니죠?",
+        ],
+        "internal_copy_arc": [
+            "1장(표지 훅): 2줄 이내 매운맛 상황 제목 + 삐야기 과장 표정 (좌우 100px 안전여백)",
+            "2장(두 번째 표지/재노출 대비): 1장을 안 보고 2장부터 봐도 바로 이해되는 공감 상황 빌드업",
+            "3~4장(티키타카 속도전): 설명조 금지, '헐/진짜?/아니' 같은 짧은 구어체(말풍선 20자 이내) + 2단 컷(toon_2panel) 반전",
+            "5장(뼈 때리는 독백/해결): '아… 또 나만 진심이었지' 또는 자연스러운 생활 해결템 연결",
+            "6장(댓글 토론장 CTA): 정답을 내리지 않고 '1 vs 2 선택형 질문'으로 댓글창 폭발 유도",
+        ],
+        "story_bridge": [
+            "스토리 1컷: 오늘 툰에서 가장 뼈 때리는 컷 캡처 + 투표 스티커 ('나만 이래? [완전 내 얘기] vs [난 아님]')",
+            "스토리 2컷: 오늘 툰 보러가기 링크/피드 공유",
+        ],
         "character_lock": BBIYAGI_CHARACTER_LOCK,
         "instagram": {
             "format": "4~6장 캐러셀 (4:5 1080x1350, 본문은 상단·하단 2단 컷 권장, 썸네일 좌우 100px 안전 여백 필수)",
@@ -121,16 +152,36 @@ NICHE_GUIDELINES = {
     "living_item": {
         "account": "@home.pick_kr",
         "name": "@home.pick_kr 살림집 | 자취·생활 꿀템 추천 (쿠팡 → 공구 → 협찬 전환형)",
-        "target_signal": "저장(Save) + 댓글 키워드 DM 전환 + 프로필 링크 클릭",
+        "target_signal": "저장(Save) + 프로필 링크 클릭(쿠팡 24시간 쿠키 룰 극대화)",
+        "fast_10k_hooks": [
+            "[고백/반전형] 자취 5년 차가 진심으로 후회해요… 이거 왜 이제 샀죠?",
+            "[실수 지적형] 아직도 수세미 받침대 물때 매주 닦으세요?",
+            "[시간·비용 단축형] 1만 원대 투자로 주방 청소 시간 절반 줄인 정착템",
+            "[오픈루프/단점 예고형] 솔직히 단점도 있는데, 그래도 추천하는 이유 (7장 공개)",
+            "[비교 대조형] 다이소 vs 쿠팡 직접 써보고 살아남은 정착템만",
+        ],
+        "internal_copy_arc": [
+            "1장(풀블리드 포토 커버): 자연광 실사 + 2줄 이내 구어체 훅 (부드러운 해요체)",
+            "2장(두 번째 표지 + 오픈루프): 1장 없이 봐도 공감되는 불편 3가지 + '단점은 뒤에서 솔직하게 알려드릴게요'",
+            "3~5장(핵심 가치 1장 1메시지): 상단 62% 실사 사진 + 하단 '시간/수고 절감' 중심 1줄 결론 + 1줄 부연 (25단어 이내)",
+            "6장(Value Framing 2단 비교): 기존 방식의 고통/시간 vs 바꾼 뒤 변화 직관 대조",
+            "7장(단점 선공개 — 전환 1위 치트키): '이런 분은 비추천해요' 솔직 단점 1개 + 구매 전 사이즈/가격 체크 2개 (광고 피로감 제거)",
+            "8장(오픈루프 회수 CTA): '최저가·상세 옵션은 프로필 링크 [NN번]에 정리해 뒀어요' + 저장 유도",
+        ],
+        "story_bridge": [
+            "스토리 1컷(공감 투표): 비포/애프터 사진 + 투표 스티커 ('우리 집도 이래요? [완전 공감] vs [정리 시급]')",
+            "스토리 2컷(솔직 1줄 평): '광고 같아서 반신반의했는데, [단점 1개] 빼면 가격값 톡톡히 해요'",
+            "스토리 3컷(직행 링크 스티커): 프로필 링크 허브 URL 스티커 ('오늘 소개한 [NN번] 바로 보기 ↗')",
+        ],
         "visual_style": (
             "웜 아이보리(#F6F4EF) + 딥세이지(#2D5A4C) + 자연광 포토퍼스트 에디토리얼 톤. "
             "불필요한 영문 장식·구분선·중복 라벨 제거, 본문 피처 장은 상단 62% 풀블리드 사진 + 하단 38% 짧은 구어체 텍스트."
         ),
         "sourcing_filter": [
-            "가격대 1~5만 원대 (충동구매·공구 최적 구간)",
-            "3초 안에 Before/After가 눈으로 이해되는 생활 문제 해결템",
+            "가격대 5천~5만 원대 (쿠팡 24시간 쿠키 룰 극대화: 대중적이고 장바구니에 쉽게 담기는 소소한 꿀템으로 대량 클릭 유도)",
+            "3초 안에 Before/After가 눈으로 이해되는 생활 문제 해결템 (찌든 때·공간 부족·정리 스트레스 직격)",
             "얼굴 노출 없이 제품 클로즈업·비교표만으로 설득 가능 (색조·패션·먹방 제외)",
-            "주방·욕실·수납·청소·자취 소형가전 우선, 단순 살림 상식만 있는 주제 제외",
+            "주방·욕실·수납·청소·자취 소형가전 우선 + 정보 결핍(호기심 갭: 상세 스펙·최저가는 프로필 링크 번호로 유도)",
         ],
         "instagram": {
             "format": "8장 고정 캐러셀 (4:5 1080x1350, 포토퍼스트 커버 + 2단 비교 카드 + 블러 포토 CTA)",
@@ -160,7 +211,27 @@ NICHE_GUIDELINES = {
     "finance_tip": {
         "account": "@don.zip_kr",
         "name": "@don.zip_kr 머니집 | 지원금·재테크·생활절약 (고단가 금융·CPA·저장형)",
-        "target_signal": "압도적 저장률 + 공식 신청 링크/비교표 댓글 DM 전환",
+        "target_signal": "압도적 저장률 + 공식 신청 링크/비교표 프로필 링크 전환",
+        "fast_10k_hooks": [
+            "[손실 회피 + 숫자] 최대 53%, 출퇴근 교통비 신청 안 하면 그냥 날려요",
+            "[마감 임박형] 이번 달 마감! 몰라서 못 받는 2030 정부지원금 3가지",
+            "[금액 대비형] 월 3분만 투자하면 1년에 30만 원 굳는 고정비 절약법",
+            "[타깃 저격형] 무주택 청년·직장인이라면 무조건 체크할 환급금 리스트",
+            "[경각심형] 아직도 일반 카드로 내세요? 연 28만 원 손해 보는 중이에요",
+        ],
+        "internal_copy_arc": [
+            "1장(대형 숫자 커버): 핵심 금액/비율 대형 숫자 + 손실회피 2줄 훅",
+            "2장(두 번째 표지/자격 체크): '혹시 해당되는데 모르고 있나요?' 대상자 체크리스트 3개",
+            "3장(혜택 요약): 대상별 금액·비율 숫자로 3줄 정리 (스크린샷/저장 유발 구간)",
+            "4장(초간단 신청 3단계): 공식 신청처 기준 1→2→3단계",
+            "5장(연간 금액 Value Framing): 안 챙겼을 때(0원) vs 챙겼을 때(연 OO만 원) 2단 비교",
+            "6장(탈락 방지 주의사항 — 신뢰 치트키): 자주 실수해서 못 받는 포인트 3개 + 마감일·기준 시점",
+            "7장(저장 + 직행 CTA): '까먹기 전에 저장해 두고, 프로필 링크 [NN번]에서 바로 신청하세요'",
+        ],
+        "story_bridge": [
+            "스토리 1컷(자격 투표): '혹시 이번 달 교통비/지원금 챙기셨나요? [이미 신청함] vs [아직 몰랐음]'",
+            "스토리 2컷(직행 링크 스티커): 공식 신청 링크 허브 스티커 ('[NN번] 1분 만에 신청하기 ↗')",
+        ],
         "visual_style": (
             "딥네이비(#0F172A) + 트러스트 블루(#1D4ED8) + 클린 화이트(#F7F9FC) 핀테크 에디토리얼 톤. "
             "1장은 대형 숫자 커버(예: 최대 53%, 연 28만 원), 5장은 연간 절약액 2단 비교 카드."
@@ -278,7 +349,37 @@ def validate_draft_guardrails(
             "severity": "warning",
             "message": f"AI 티 나는 금지 표현이 감지되었습니다: {', '.join(found_ai)}",
         })
-        suggestions.append("보고서체 대신 자연스러운 한국인 구어체('진작 바꿀걸 그랬어요', '은근히 귀찮잖아요')로 교체하세요.")
+        suggestions.append("보고서체 대신 자연스러운 한국인 해요체('진작 바꿀걸 그랬어요', '은근히 귀찮잖아요')로 교체하세요.")
+
+    # Gate 2b: Informal tone (반말) check on living & finance accounts
+    if norm_account in ("home.pick_kr", "don.zip_kr"):
+        found_informal = [p for p in BANNED_INFORMAL_ENDINGS if p in full_text]
+        if found_informal:
+            violations.append({
+                "gate": "tone_consistency",
+                "severity": "warning",
+                "message": f"@{norm_account}는 부드러운 해요체 계정인데 반말 표현이 감지되었습니다: {', '.join(found_informal)}",
+            })
+            suggestions.append("반말('해봐', '비교해봐')을 부드러운 해요체('해 보세요', '비교해 보세요')로 통일하세요.")
+
+    # Gate 2c: Slide density & hashtag spam check
+    dense_slides = [idx + 1 for idx, s in enumerate(slides) if len(s.strip()) > 180]
+    if dense_slides:
+        violations.append({
+            "gate": "mobile_readability",
+            "severity": "warning",
+            "message": f"슬라이드 {dense_slides}번의 글자 수가 180자를 초과해 모바일에서 답답해 보입니다.",
+        })
+        suggestions.append("각 슬라이드는 핵심 문장 위주로 120~150자 이내로 줄이세요.")
+
+    hashtags = re.findall(r"#[^\s#]+", caption)
+    if len(hashtags) > 10:
+        violations.append({
+            "gate": "hashtag_spam",
+            "severity": "warning",
+            "message": f"해시태그가 {len(hashtags)}개로 너무 많습니다 (권장 5~8개, 10개 초과는 스팸 신호).",
+        })
+        suggestions.append("핵심 니치 해시태그 5~8개만 남기고 나머지는 정리하세요.")
 
     # Gate 3: Exaggerated / medical / illegal financial claims
     found_claims = [p for p in BANNED_EXAGGERATED_CLAIMS if p in full_text]
@@ -320,6 +421,14 @@ def validate_draft_guardrails(
                 "message": f"@{norm_account} 게시물에 저장 또는 프로필 링크 이동 CTA가 누락되었습니다.",
             })
             suggestions.append("마지막 장과 캡션에 '프로필 링크에서 바로 확인하세요' + 저장 유도를 넣으세요.")
+        if norm_account == "home.pick_kr":
+            if not any(k in full_text for k in ("단점", "아쉬", "주의", "체크", "비추천", "확인")):
+                violations.append({
+                    "gate": "honest_trust",
+                    "severity": "warning",
+                    "message": "@home.pick_kr 초안에 '솔직한 단점·구매 전 체크사항'이 없습니다. 1만~2만 계정은 단점 선공개가 구매전환율을 크게 높입니다.",
+                })
+                suggestions.append("7장(요약)에 '이런 분은 비추천해요' 또는 '구매 전 꼭 확인할 치수/주의사항' 1줄을 추가하세요.")
         if norm_account == "don.zip_kr":
             if not re.search(r"\d+", title):
                 violations.append({
@@ -327,6 +436,24 @@ def validate_draft_guardrails(
                     "severity": "warning",
                     "message": "@don.zip_kr 썸네일 제목에 구체적 숫자(금액·비율·기한)가 없습니다.",
                 })
+            if not any(src in full_text for src in ("공식", "정부24", "복지로", "홈택스", "K-패스", "앱", "홈페이지", "신청")):
+                violations.append({
+                    "gate": "finance_trust",
+                    "severity": "warning",
+                    "message": "@don.zip_kr 게시물에 공식 신청처·신청 경로 안내가 빠져 있습니다.",
+                })
+                suggestions.append("공식 신청처(정부24, 복지로, 공식 앱 등)와 기준 시점을 본문·캡션에 명시하세요.")
+
+    # Conversion & Hook Strength Score (0-100) based on fast-to-10k micro-creator benchmarks
+    score = 100
+    for v in violations:
+        score -= 25 if v["severity"] == "error" else 12
+    # Bonus checks for high-conversion elements
+    has_hook_trigger = bool(re.search(r"\d+|\?|왜|아직도|안 하면|진작|손해|절대|단점", title))
+    if not has_hook_trigger:
+        score -= 10
+        suggestions.append("1장 썸네일 훅에 구체적 숫자, 질문('?'), 손실회피('안 하면'), 또는 공감 고백('진작') 중 하나를 넣으면 클릭률이 올라갑니다.")
+    score = max(0, min(100, score))
 
     if uses_ai_media:
         suggestions.append("AI 생성 이미지/영상이 포함되었으므로 Instagram 업로드 시 고급 설정에서 'AI 정보(AI Info)' 라벨을 활성화하세요.")
@@ -337,6 +464,7 @@ def validate_draft_guardrails(
 
     return {
         "status": status,
+        "conversionScore": score,
         "account": f"@{norm_account}" if norm_account else account,
         "niche": niche or "unknown",
         "violationCount": len(violations),

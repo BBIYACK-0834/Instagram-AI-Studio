@@ -26,7 +26,13 @@ from content_guardrails import (
     build_bbiyagi_prompt,
     validate_draft_guardrails,
 )
-from link_hub import list_links, register_link, search_coupang_products
+from link_hub import (
+    build_monetization_feedback,
+    delete_link,
+    list_links,
+    register_link,
+    search_coupang_products,
+)
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
 MAX_DIRECT_UPLOAD = 20 * 1024 * 1024
@@ -430,6 +436,21 @@ async def tools() -> list[types.Tool]:
                 "photo_1": dict(ATTACHMENT_SCHEMA, description="선택: 1번 실사 사진 또는 삐야기 커버 일러스트 (photo_slot='photo_1')"),
                 "photo_2": dict(ATTACHMENT_SCHEMA, description="선택: 2번 실사 디테일 사진 또는 일러스트 (photo_slot='photo_2')"),
                 "photo_3": dict(ATTACHMENT_SCHEMA, description="선택: 3번 추가 사진 또는 일러스트 (photo_slot='photo_3')"),
+                "link": {
+                    "type": "object",
+                    "description": "선택(권장): 게시물 저장과 동시에 프로필 링크 허브(/l/{account})에 자동 등록할 실제 URL 정보. 지정하면 링크 등록 후 부여된 번호('프로필 링크 [01번] 바로 보기')를 마지막 CTA 슬라이드에 자동 반영합니다.",
+                    "properties": {
+                        "title": {"type": "string", "minLength": 1, "maxLength": 80},
+                        "url": {"type": "string", "minLength": 10, "maxLength": 2048},
+                        "subtitle": {"type": "string", "maxLength": 120},
+                        "badge": {"type": "string", "maxLength": 30},
+                        "category": {"type": "string", "maxLength": 20, "description": "선택: 필터 칩 카테고리 (예: 주방, 욕실, 수납, 지원금, 절약)"},
+                        "review": {"type": "string", "maxLength": 120, "description": "선택(권장): 링크 카드에 표시할 1줄 솔직 실사용 평 (클릭률 상승)"},
+                        "is_affiliate": {"type": "boolean"},
+                    },
+                    "required": ["title", "url"],
+                    "additionalProperties": False,
+                },
                 "slides": {
                     "type": "array",
                     "minItems": 4,
@@ -440,7 +461,7 @@ async def tools() -> list[types.Tool]:
                         "properties": {
                             "type": {
                                 "type": "string",
-                                "enum": ["cover", "stat_cover", "toon_cover", "toon_panel", "toon_cta", "problem", "feature", "compare", "summary", "cta"],
+                                "enum": ["cover", "stat_cover", "toon_cover", "toon_panel", "toon_2panel", "toon_cta", "problem", "feature", "compare", "summary", "cta"],
                             },
                             "badge": {"type": "string", "maxLength": 40},
                             "number": {"type": "string", "maxLength": 8},
@@ -451,8 +472,11 @@ async def tools() -> list[types.Tool]:
                             "statLabel": {"type": "string", "maxLength": 80},
                             "speaker": {"type": "string", "maxLength": 40},
                             "dialogue": {"type": "string", "maxLength": 120},
+                            "topDialogue": {"type": "string", "maxLength": 120},
+                            "bottomDialogue": {"type": "string", "maxLength": 120},
                             "narration": {"type": "string", "maxLength": 120},
                             "bullets": {"type": "array", "items": {"type": "string", "maxLength": 120}, "maxItems": 5},
+                            "honestCon": {"type": "string", "maxLength": 140, "description": "선택(7장 summary 강력 권장): 솔직한 단점·구매 전 주의사항 1줄 (전환 신뢰도 극대화)"},
                             "compareBeforeTitle": {"type": "string", "maxLength": 40},
                             "compareAfterTitle": {"type": "string", "maxLength": 40},
                             "compareRows": {
@@ -471,6 +495,7 @@ async def tools() -> list[types.Tool]:
                             },
                             "ctaKeyword": {"type": "string", "maxLength": 30},
                             "photo_slot": {"type": "string", "enum": ["", "photo_1", "photo_2", "photo_3"]},
+                            "photo_slot_2": {"type": "string", "enum": ["", "photo_1", "photo_2", "photo_3"]},
                         },
                         "required": ["type", "title"],
                         "additionalProperties": False,
@@ -488,6 +513,8 @@ async def tools() -> list[types.Tool]:
                 "status": {"const": "WORK_DRAFT"},
                 "slideCount": {"type": "integer"},
                 "account": {"type": "string"},
+                "registeredLinkCode": {"type": "string"},
+                "hubUrl": {"type": "string"},
             },
             "required": ["draftId", "status", "slideCount", "account"],
             "additionalProperties": False,
@@ -512,6 +539,8 @@ async def tools() -> list[types.Tool]:
                 "url": {"type": "string", "minLength": 10, "maxLength": 2048, "description": "https://로 시작하는 실제 공개 URL"},
                 "subtitle": {"type": "string", "maxLength": 120, "description": "선택: 가격대 또는 혜택 한 줄 요약"},
                 "badge": {"type": "string", "maxLength": 30, "description": "선택: 작은 태그 (예: 로켓배송, 공식 신청처)"},
+                "category": {"type": "string", "maxLength": 20, "description": "선택: 링크 허브 필터 칩 카테고리 (예: 주방, 욕실, 수납, 지원금, 절약)"},
+                "review": {"type": "string", "maxLength": 120, "description": "선택(권장): 링크 카드 하단에 노출할 1줄 솔직 실사용 평"},
                 "is_affiliate": {"type": "boolean", "description": "쿠팡/제휴 수익 링크 여부"},
             },
             "required": ["account", "title", "url"],
@@ -536,6 +565,23 @@ async def tools() -> list[types.Tool]:
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
+        name="delete_profile_link",
+        title="프로필 링크 허브(/l/계정)에서 링크 내리기·삭제",
+        description="품절되거나 내려야 하는 링크를 번호(item_code, 예: '01') 또는 item_id로 프로필 링크 허브에서 즉시 삭제합니다.",
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "item_code": {"type": "string", "maxLength": 10, "description": "삭제할 링크 번호 (예: '01', '2')"},
+                "item_id": {"type": "string", "maxLength": 32, "description": "선택: list_profile_links에서 받은 item id"},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
         name="search_coupang_products",
         title="쿠팡 파트너스 상품 검색 & 제휴 링크 자동 발급",
         description=(
@@ -552,6 +598,25 @@ async def tools() -> list[types.Tool]:
             "additionalProperties": False,
         },
         annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=True),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_monetization_feedback",
+        title="클릭 성과 분석 & 다음 주 수익화 피드백 조회",
+        description=(
+            "계정 링크 허브의 누적 클릭 수, 최고 반응 카테고리, 정리(삭제) 대상 저클릭 링크, "
+            "그리고 다음 주 최적 업로드 요일·시간·수익화 전략을 분석해 반환합니다. "
+            "주간 기획을 시작할 때 먼저 호출해 클릭이 잘 터지는 방향으로 자동 최적화하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
     )]
@@ -588,10 +653,12 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 | **알고리즘 최적화** | `get_writing_guidelines` | 3개 계정(`@yagi_bbi`, `@home.pick_kr`, `@don.zip_kr`) 맞춤 가드레일·구조·CTA 조회 | `"살림집 가이드 불러와 줘"` |
 | **캐릭터 고정** | `get_bbiyagi_character_prompt` | `@yagi_bbi` 병아리 외형 100% 고정 + 6종 의상 프리셋 프롬프트 자동 조립 | `"삐야기 카페 알바 의상 프롬프트 뽑아줘"` |
 | **사전 검열** | `validate_content_guardrails` | 초안 저장 전 AI 말투·공정위 첫 줄·과장 표현·글자수·CTA 자동 검열(`PASS/REWRITE/REJECT`) | `"방금 쓴 초안 가드레일 검수해 줘"` |
-| **매거진 렌더** | `render_and_save_carousel_draft` | 3개 계정 공식 HTML/CSS 매거진 템플릿(1080×1350)으로 서버에서 직접 렌더링 + 초안함 즉시 저장 | `"실사 사진 2장 붙여서 살림집 8장 템플릿 렌더링 후 저장해 줘"` |
+| **매거진 렌더** | `render_and_save_carousel_draft` | 공식 HTML/CSS 매거진 템플릿 렌더링 + `link` 전달 시 **링크 허브 동시 등록·번호 자동 삽입** + 초안 저장 | `"실사 사진 2장과 링크 넘겨서 살림집 8장 한 번에 저장해 줘"` |
 | **링크 허브 등록** | `register_profile_link` | 실제 상품/지원금 URL 실존 검증(`200 OK`) 후 `/l/{계정}` 최상단에 번호 자동 등록 + CTA 문구 반환 | `"이 URL을 @don.zip_kr 프로필 링크 허브에 등록해 줘"` |
+| **링크 내리기** | `delete_profile_link` | 품절·만료된 링크를 번호(`01` 등)로 `/l/{계정}`에서 즉시 삭제 | `"@home.pick_kr 01번 링크 내려줘"` |
 | **링크 클릭 조회** | `list_profile_links` | `/l/{계정}`에 등록된 번호별 링크 목록과 실제 누적 클릭 수 조회 | `"@home.pick_kr 링크 클릭 수 보여줘"` |
 | **쿠팡 API 검색** | `search_coupang_products` | 쿠팡 파트너스 공식 API로 실제 상품·가격·수익 제휴 링크 자동 검색 및 발급 | `"쿠팡에서 자동 배수 싱크대 정리대 검색해 줘"` |
+| **수익 피드백** | `get_monetization_feedback` | 링크 클릭 TOP/하위 분석 + 인기 카테고리 + 다음 주 최적 업로드 전략 자동 제안 | `"@home.pick_kr 이번 주 수익화 피드백 분석해 줘"` |
 | **인스타 저장** | `save_studio_image_draft` | 이미지(1~10장 캐러셀) + 캡션을 지정한 인스타 계정 초안함에 저장 | `"방금 만든 이미지들 @yagi_bbi 초안함에 저장해 줘"` |
 | **네이버 저장** | `save_naver_blog_draft` | 제목 + 본문 + 선택 이미지 1장을 네이버 블로그 초안함에 저장 | `"이 원고 네이버 블로그 초안함에 저장해 줘"` |
 | **인스타 조회** | `list_studio_instagram_media` | 특정 계정의 기존 게시물·릴스 목록 및 링크 조회 | `"@yagi_bbi 최근 게시물 5개 보여줘"` |
@@ -730,19 +797,44 @@ def save_image(arguments: dict, personal: bool) -> dict:
 
 def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     account = arguments["account"].lstrip("@").strip()
+    slides = [dict(s) for s in arguments["slides"]]
+    registered_link = None
+    link_arg = arguments.get("link")
+    if link_arg:
+        if not personal:
+            raise TransferError("링크 동시 등록은 개인용 토큰 URL이 연결된 경우에만 사용할 수 있습니다.")
+        try:
+            registered_link = register_link(
+                account=account,
+                title=link_arg["title"],
+                url=link_arg["url"],
+                subtitle=link_arg.get("subtitle", ""),
+                badge=link_arg.get("badge", ""),
+                is_affiliate=bool(link_arg.get("is_affiliate", arguments.get("monetization_type") == "affiliate")),
+                category=link_arg.get("category", ""),
+                review=link_arg.get("review", ""),
+            )
+        except ValueError as exc:
+            raise TransferError(f"[링크 등록 실패] {exc}") from None
+        if slides and slides[-1].get("type") in ("cta", "toon_cta"):
+            slides[-1]["ctaKeyword"] = registered_link["ctaButtonText"]
+
     slide_texts = [
         " ".join(
             part for part in (
                 s.get("title", ""),
                 s.get("subtitle", ""),
                 s.get("dialogue", ""),
+                s.get("topDialogue", ""),
+                s.get("bottomDialogue", ""),
                 s.get("narration", ""),
+                s.get("honestCon", ""),
                 " ".join(s.get("bullets") or []),
             ) if part
         )
-        for s in arguments["slides"]
+        for s in slides
     ]
-    cover_title = arguments["slides"][0].get("title", arguments.get("title", ""))
+    cover_title = slides[0].get("title", arguments.get("title", ""))
     guard = validate_draft_guardrails(
         account=account,
         title=cover_title,
@@ -771,7 +863,7 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
         item = arguments.get(slot)
         if item and item.get("download_url"):
             photo_bytes[slot] = as_jpeg(download(item["download_url"]))
-    pngs = render_carousel_pngs(account, arguments["slides"], photo_bytes)
+    pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
     saved = studio("", {
         **auth,
@@ -779,12 +871,16 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
         "title": arguments.get("title", ""),
         "jpegs": jpegs,
     })
-    return {
+    out = {
         "draftId": str(UUID(saved["draftId"])),
         "status": "WORK_DRAFT",
         "slideCount": len(jpegs),
         "account": account,
     }
+    if registered_link:
+        out["registeredLinkCode"] = registered_link["itemCode"]
+        out["hubUrl"] = registered_link["hubUrl"]
+    return out
 
 
 def save_naver_draft(arguments: dict, personal: bool) -> dict:
@@ -829,7 +925,15 @@ def build_guidelines(niche: str, channel: str, naver_mode: str) -> dict:
         "targetSignal": info["target_signal"],
         "channel": channel,
     }
-    for extra_key in ("growth_strategy", "character_lock", "visual_style", "sourcing_filter"):
+    for extra_key in (
+        "growth_strategy",
+        "fast_10k_hooks",
+        "internal_copy_arc",
+        "story_bridge",
+        "character_lock",
+        "visual_style",
+        "sourcing_filter",
+    ):
         if extra_key in info:
             result[extra_key] = info[extra_key]
     if channel in ("instagram", "both"):
@@ -931,7 +1035,7 @@ async def call_tool(name: str, arguments: dict):
                 monetization_type=arguments.get("monetization_type", "organic"),
                 uses_ai_media=bool(arguments.get("uses_ai_media", False)),
             )
-            summary = f"[{report['status']}] {report['account']} 가드레일 검수 완료 (지적 {report['violationCount']}건)"
+            summary = f"[{report['status']} · 전환점수 {report['conversionScore']}/100] {report['account']} 가드레일 검수 완료 (지적 {report['violationCount']}건)"
             if report["violations"]:
                 summary += "\n- " + "\n- ".join(v["message"] for v in report["violations"])
             return types.CallToolResult(structuredContent=report, content=[
@@ -990,6 +1094,8 @@ async def call_tool(name: str, arguments: dict):
                     arguments.get("subtitle", ""),
                     arguments.get("badge", ""),
                     bool(arguments.get("is_affiliate", False)),
+                    arguments.get("category", ""),
+                    arguments.get("review", ""),
                 )
             except ValueError as exc:
                 raise TransferError(str(exc)) from None
@@ -1014,6 +1120,24 @@ async def call_tool(name: str, arguments: dict):
                     text=f"{listing['account']} 링크 허브({listing['hubUrl']})에 총 {listing['count']}개의 링크가 등록되어 있습니다.",
                 )
             ])
+        if name == "delete_profile_link":
+            if not personal:
+                raise TransferError("프로필 링크 삭제는 개인용 토큰 URL이 연결된 경우에만 사용할 수 있습니다.")
+            try:
+                removed = await anyio.to_thread.run_sync(
+                    delete_link,
+                    arguments["account"],
+                    arguments.get("item_code", ""),
+                    arguments.get("item_id", ""),
+                )
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
+            return types.CallToolResult(structuredContent=removed, content=[
+                types.TextContent(
+                    type="text",
+                    text=f"{removed['account']} 링크 허브에서 [{removed['deletedCode']}번] '{removed['deletedTitle']}' 링크를 내렸습니다. (남은 링크 {removed['remainingCount']}개)",
+                )
+            ])
         if name == "search_coupang_products":
             try:
                 res = await anyio.to_thread.run_sync(
@@ -1031,6 +1155,21 @@ async def call_tool(name: str, arguments: dict):
                 types.TextContent(
                     type="text",
                     text=f"쿠팡 파트너스 '{res['keyword']}' 검색 결과 {res['count']}건을 불러왔습니다. 선택한 상품의 affiliateUrl을 register_profile_link로 등록하세요.",
+                )
+            ])
+        if name == "get_monetization_feedback":
+            try:
+                fb = await anyio.to_thread.run_sync(build_monetization_feedback, arguments["account"])
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
+            return types.CallToolResult(structuredContent=fb, content=[
+                types.TextContent(
+                    type="text",
+                    text=(
+                        f"{fb['account']} 수익화 피드백: 등록 링크 {fb['totalLinks']}개 / 누적 클릭 {fb['totalClicks']}회"
+                        + (f" / 1위 카테고리 '{fb['topCategory']}'" if fb["topCategory"] else "")
+                        + f"\n권장 리듬: {fb['recommendedCadence']}"
+                    ),
                 )
             ])
         if name == "render_and_save_carousel_draft":
