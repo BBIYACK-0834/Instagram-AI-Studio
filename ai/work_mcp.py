@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 from carousel_renderer import render_carousel_pngs
+from cheongchun_serial import get_next_episode, record_episode_published
 from reel_renderer import render_reel_mp4_for_run
 from content_guardrails import (
     BBIYAGI_CHARACTER_LOCK,
@@ -650,6 +651,18 @@ async def tools() -> list[types.Tool]:
         annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_next_cheongchun_episode",
+        title="《청춘일기》 다음 연재 회차 대본·진도 자동 조회 (@yagi_bbi)",
+        description=(
+            "@yagi_bbi의 장편 인스타툰 《청춘일기》에서 이미 올라간 회차를 자동 확인하고, "
+            "오늘 연재할 다음 회차(EP.02 → EP.08 원본 대본 6장 구성, 완결 후에는 CHAPTER 02 첫 알바편 EP.09~ 자동 이어쓰기)의 "
+            "정확한 제목·6페이지 대본·의상 프리셋·댓글 질문을 반환합니다. @yagi_bbi 연재 시작 시 반드시 가장 먼저 호출하세요."
+        ),
+        inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
     )]
 
 
@@ -911,6 +924,8 @@ def save_image(arguments: dict, personal: bool) -> dict:
         "draftId": str(UUID(saved["draftId"])),
         "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
     }
+    if (account or "yagi_bbi").lower() == "yagi_bbi":
+        record_episode_published(title, clean_caption)
     also_reel = bool(arguments.get("also_save_reel", personal))
     if also_reel and personal:
         try:
@@ -1320,6 +1335,27 @@ async def call_tool(name: str, arguments: dict):
                 types.TextContent(
                     type="text",
                     text=f"쿠팡 파트너스 '{res['keyword']}' 검색 결과 {res['count']}건을 불러왔습니다. 선택한 상품의 affiliateUrl을 register_profile_link로 등록하세요.",
+                )
+            ])
+        if name == "get_next_cheongchun_episode":
+            recent_posts = []
+            if personal:
+                try:
+                    brief = await anyio.to_thread.run_sync(
+                        studio, "/growth-brief", {"code": "", "personal": True, "account": "yagi_bbi"}
+                    )
+                    recent_posts = brief.get("recentAndTopPosts") or []
+                except TransferError:
+                    recent_posts = []
+            ep = await anyio.to_thread.run_sync(get_next_episode, recent_posts)
+            return types.CallToolResult(structuredContent=ep, content=[
+                types.TextContent(
+                    type="text",
+                    text=(
+                        f"오늘 @yagi_bbi 연재 차례: {ep['fullTitle']} ({ep['chapter']}, 총 {ep['pageCount']}장 구성). "
+                        f"완료된 회차: {ep['completedEpisodes']}. "
+                        f"추천 의상 프리셋: {ep['recommendedOutfit']}."
+                    ),
                 )
             ])
         if name == "get_monetization_feedback":
