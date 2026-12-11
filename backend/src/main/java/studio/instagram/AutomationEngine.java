@@ -496,6 +496,11 @@ class AutomationEngine {
                 advanceSnapshot(job, code);
             } else if (job.attempts() < 3 && (temporary || job.state().equals("CONFIRM_PUBLISHED"))) {
                 studio.transition(job.id(), current, current, ContentStudio.now().plusMinutes(job.attempts()), code);
+            } else if ("WORK".equals(job.source()) && current.equals("WAIT_CONTAINER")
+                    && Set.of("container_error", "container_expired", "container_processing_timeout").contains(code)
+                    && job.revision() < 2) {
+                studio.db.update("UPDATE studio_runs SET revision=revision+1,container_id=NULL WHERE id=?", job.id());
+                studio.transition(job.id(), current, "QUEUE_PUBLISH", ContentStudio.now().plusSeconds(45), code);
             } else {
                 String retry = switch (current) {
                     case "WAIT_CONTAINER" -> Set.of("container_error", "container_expired", "container_processing_timeout")

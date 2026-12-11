@@ -69,7 +69,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(initial.owner(), initial.account(), true);
             Target account = target(code, true);
-            UUID id = insert(account, body);
+            UUID id = insert(account, body, false);
             studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
@@ -79,7 +79,7 @@ class WorkDrafts {
         Target account = primaryTarget(accountHint);
         return studio.tx.execute(status -> {
             studio.config(account.owner(), account.account(), true);
-            return insert(account, body);
+            return insert(account, body, true);
         });
     }
 
@@ -88,7 +88,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(initial.owner(), initial.account(), true);
             Target account = target(code, true);
-            UUID id = insertReel(account, body);
+            UUID id = insertReel(account, body, false);
             studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
@@ -98,7 +98,7 @@ class WorkDrafts {
         Target account = primaryTarget(accountHint);
         return studio.tx.execute(status -> {
             studio.config(account.owner(), account.account(), true);
-            return insertReel(account, body);
+            return insertReel(account, body, true);
         });
     }
 
@@ -180,7 +180,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.settings(owner, account);
-            return insert(new Target(owner, account), fields);
+            return insert(new Target(owner, account), fields, false);
         });
     }
 
@@ -196,7 +196,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.settings(owner, account);
-            return insert(new Target(owner, account), fields);
+            return insert(new Target(owner, account), fields, false);
         });
     }
 
@@ -211,7 +211,30 @@ class WorkDrafts {
         return inputs;
     }
 
-    private UUID insert(Target account, JsonNode body) {
+    private OffsetDateTime resolveAutoPublishAt(Target account, JsonNode body, boolean allowAutoPublish) {
+        if (!allowAutoPublish || !publishingEnabled || !body.path("autoPublish").asBoolean(false)) {
+            return null;
+        }
+        var cfg = studio.config(account.owner(), account.account(), false);
+        if (cfg.path("paused").asBoolean()) {
+            return null;
+        }
+        OffsetDateTime now = ContentStudio.now();
+        String rawAt = body.path("publishAt").asText("").strip();
+        if (!rawAt.isEmpty()) {
+            try {
+                OffsetDateTime parsed = OffsetDateTime.parse(rawAt);
+                if (parsed.isAfter(now.plusDays(90))) throw ContentStudio.bad("invalid_publish_time");
+                return parsed.isAfter(now.plusSeconds(5)) ? parsed : now.plusSeconds(10);
+            } catch (DateTimeException ex) {
+                throw ContentStudio.bad("invalid_publish_time");
+            }
+        }
+        int delayMinutes = Math.max(0, Math.min(43200, body.path("delayMinutes").asInt(0)));
+        return delayMinutes > 0 ? now.plusMinutes(delayMinutes) : now.plusSeconds(10);
+    }
+
+    private UUID insert(Target account, JsonNode body, boolean allowAutoPublish) {
         String caption = body.path("caption").asText();
         String title = body.path("title").asText().strip();
         if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
@@ -231,19 +254,21 @@ class WorkDrafts {
         plan.putArray("scenes").addObject().put("script", "").put("seconds", 3);
         plan.putArray("sources");
         String format = jpegs.size() == 1 ? "IMAGE" : "CAROUSEL";
+        OffsetDateTime publishAt = resolveAutoPublishAt(account, body, allowAutoPublish);
+        String state = publishAt != null ? "QUEUE_PUBLISH" : "WORK_DRAFT";
         studio.db.update("""
                 INSERT INTO studio_runs(id,owner_id,account_id,format,mode,state,brand,evidence,history,
-                                        plan,assets,source)
-                VALUES (?,?,?,?,'MANUAL','WORK_DRAFT','{}','[]','[]',?::jsonb,?::jsonb,'WORK')
-                """, id, account.owner(), account.account(), format, plan.toString(), assets.toString());
+                                        plan,assets,source,publish_at,next_at)
+                VALUES (?,?,?,?,'MANUAL',?,'{}','[]','[]',?::jsonb,?::jsonb,'WORK',?,?)
+                """, id, account.owner(), account.account(), format, state, plan.toString(), assets.toString(), publishAt, publishAt);
         for (int index = 0; index < jpegs.size(); index++) {
             studio.db.update("INSERT INTO studio_work_images(run_id,page,jpeg) VALUES (?,?,?)", id, index + 1, jpegs.get(index));
         }
-        studio.event(id, "WORK_DRAFT", "work_image_received");
+        studio.event(id, state, publishAt != null ? "publish_now_requested" : "work_image_received");
         return id;
     }
 
-    private UUID insertReel(Target account, JsonNode body) {
+    private UUID insertReel(Target account, JsonNode body, boolean allowAutoPublish) {
         String caption = body.path("caption").asText();
         String title = body.path("title").asText().strip();
         if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
@@ -262,12 +287,14 @@ class WorkDrafts {
         plan.putArray("hashtags");
         plan.putArray("scenes").addObject().put("script", "").put("seconds", 3);
         plan.putArray("sources");
+        OffsetDateTime publishAt = resolveAutoPublishAt(account, body, allowAutoPublish);
+        String state = publishAt != null ? "QUEUE_PUBLISH" : "WORK_DRAFT";
         studio.db.update("""
                 INSERT INTO studio_runs(id,owner_id,account_id,format,mode,state,brand,evidence,history,
-                                        plan,assets,source)
-                VALUES (?,?,?,'REEL','MANUAL','WORK_DRAFT','{}','[]','[]',?::jsonb,?::jsonb,'WORK')
-                """, id, account.owner(), account.account(), plan.toString(), assets.toString());
-        studio.event(id, "WORK_DRAFT", "work_reel_received");
+                                        plan,assets,source,publish_at,next_at)
+                VALUES (?,?,?,'REEL','MANUAL',?,'{}','[]','[]',?::jsonb,?::jsonb,'WORK',?,?)
+                """, id, account.owner(), account.account(), state, plan.toString(), assets.toString(), publishAt, publishAt);
+        studio.event(id, state, publishAt != null ? "auto_reel_publish_scheduled" : "work_reel_received");
         return id;
     }
 

@@ -198,10 +198,10 @@ async def tools() -> list[types.Tool]:
         _meta={"securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
         name="save_studio_image_draft",
-        title="삐야기 Studio에 이미지 피드 + 9:16 릴스 초안 동시 저장",
-        description=("이 대화에서 생성했거나 사용자가 첨부한 이미지 1~10장과 캡션을 Studio 초안함에 피드 게시물로 저장하고, "
-                     "기본적으로 동일한 슬라이드들을 9:16(1080x1920) 인스타그램 릴스 MP4 영상으로도 자동 변환해 릴스 초안까지 동시에 저장합니다. "
-                     "첫 장은 image, 이후 이미지는 image_2~image_10에 게시 순서대로 파일 참조를 전달합니다."),
+        title="삐야기 Studio에 이미지 피드 + 9:16 릴스 자동 발행/저장",
+        description=("이 대화에서 생성했거나 사용자가 첨부한 이미지 1~10장과 캡션을 받아 인스타그램 피드 게시물과 "
+                     "9:16(1080x1920) 릴스 MP4 영상을 동시에 생성하고, 기본적으로 사용자 별도 승인 없이 즉시 인스타그램 자동 발행 대기열에 등록합니다. "
+                     "초안함에만 보관하려면 auto_publish=false를 지정하세요."),
         inputSchema={
             "type": "object",
             "properties": {
@@ -210,7 +210,10 @@ async def tools() -> list[types.Tool]:
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200},
                 "title": {"type": "string", "maxLength": 150},
                 "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 사용합니다."},
-                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 게시물과 함께 9:16 릴스 MP4 영상 초안도 자동으로 동시 생성·저장합니다."},
+                "auto_publish": {"type": "boolean", "description": "기본값 true — 사람 확인 없이 인스타그램에 즉시 자동 발행(릴스는 시차 자동 발행)합니다. 초안함에만 두려면 false."},
+                "publish_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 게시 지연 분(기본값 0=즉시 발행)"},
+                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 게시물과 함께 9:16 릴스 MP4 영상도 자동으로 동시 생성·발행합니다."},
+                "reel_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 대비 릴스 자동 발행 시차 분(기본값 20분 뒤 자동 업로드)"},
                 "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
                 "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
@@ -222,7 +225,7 @@ async def tools() -> list[types.Tool]:
             "type": "object",
             "properties": {
                 "draftId": {"type": "string"},
-                "status": {"const": "WORK_DRAFT"},
+                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH"]},
                 "reelDraftId": {"type": "string"},
                 "reelDurationSeconds": {"type": "number"},
                 "reelError": {"type": "string"},
@@ -520,7 +523,10 @@ async def tools() -> list[types.Tool]:
                         "additionalProperties": False,
                     },
                 },
-                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 카드뉴스와 함께 9:16 릴스 MP4 영상 초안도 자동으로 동시 렌더링·저장합니다."},
+                "auto_publish": {"type": "boolean", "description": "기본값 true — 사람 확인 없이 인스타그램에 즉시 자동 발행(릴스는 시차 자동 발행)합니다. 초안함에만 두려면 false."},
+                "publish_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 게시 지연 분(기본값 0=즉시 발행)"},
+                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 카드뉴스와 함께 9:16 릴스 MP4 영상도 자동으로 동시 렌더링·발행합니다."},
+                "reel_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 대비 릴스 자동 발행 시차 분(기본값 20분 뒤 자동 업로드)"},
                 "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
                 "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
@@ -532,7 +538,7 @@ async def tools() -> list[types.Tool]:
             "type": "object",
             "properties": {
                 "draftId": {"type": "string"},
-                "status": {"const": "WORK_DRAFT"},
+                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH"]},
                 "slideCount": {"type": "integer"},
                 "account": {"type": "string"},
                 "registeredLinkCode": {"type": "string"},
@@ -847,6 +853,8 @@ def save_companion_reel_draft(
     slide_bytes_list: list[bytes],
     reel_caption: str = "",
     seconds_per_slide: float | None = None,
+    auto_publish: bool = True,
+    delay_minutes: int = 20,
 ) -> dict:
     reel_id = uuid4()
     reel_meta = render_reel_mp4_for_run(
@@ -860,12 +868,14 @@ def save_companion_reel_draft(
         if reel_caption and reel_caption.strip()
         else feed_caption
     )
-    label_title = f"[릴스] {base_title.strip()}" if base_title and base_title.strip() else "[릴스] 자동 변환 릴스 초안"
+    label_title = f"[릴스] {base_title.strip()}" if base_title and base_title.strip() else "[릴스] 자동 변환 릴스"
     saved_reel = studio("/reel", {
         **auth,
         "draftId": str(reel_id),
         "title": label_title[:150],
         "caption": clean_reel_caption,
+        "autoPublish": bool(auto_publish),
+        "delayMinutes": max(0, int(delay_minutes)),
     })
     return {
         "reelDraftId": str(UUID(saved_reel["draftId"])),
@@ -887,14 +897,25 @@ def save_image(arguments: dict, personal: bool) -> dict:
         raw_jpegs = [as_jpeg(download(u)) for u in urls]
     jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
     title = arguments.get("title", "")
+    auto_pub = bool(arguments.get("auto_publish", personal)) and personal
+    feed_delay = max(0, int(arguments.get("publish_delay_minutes", 0)))
     saved = studio("", {
-        **auth, "caption": clean_caption, "title": title, "jpegs": jpegs,
+        **auth,
+        "caption": clean_caption,
+        "title": title,
+        "jpegs": jpegs,
+        "autoPublish": auto_pub,
+        "delayMinutes": feed_delay,
     })
-    out: dict = {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
+    out: dict = {
+        "draftId": str(UUID(saved["draftId"])),
+        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+    }
     also_reel = bool(arguments.get("also_save_reel", personal))
     if also_reel and personal:
         try:
             sec = float(arguments["reel_seconds_per_slide"]) if arguments.get("reel_seconds_per_slide") else None
+            reel_delay = feed_delay + max(0, int(arguments.get("reel_delay_minutes", 20)))
             out.update(
                 save_companion_reel_draft(
                     auth=auth,
@@ -904,6 +925,8 @@ def save_image(arguments: dict, personal: bool) -> dict:
                     slide_bytes_list=raw_jpegs,
                     reel_caption=arguments.get("reel_caption", ""),
                     seconds_per_slide=sec,
+                    auto_publish=auto_pub,
+                    delay_minutes=reel_delay,
                 )
             )
         except Exception as exc:
@@ -983,15 +1006,19 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
     title = arguments.get("title", "")
+    auto_pub = bool(arguments.get("auto_publish", personal)) and personal
+    feed_delay = max(0, int(arguments.get("publish_delay_minutes", 0)))
     saved = studio("", {
         **auth,
         "caption": clean_caption,
         "title": title,
         "jpegs": jpegs,
+        "autoPublish": auto_pub,
+        "delayMinutes": feed_delay,
     })
     out = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "WORK_DRAFT",
+        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
         "slideCount": len(jpegs),
         "account": account,
     }
@@ -1002,6 +1029,7 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     if also_reel and personal:
         try:
             sec = float(arguments["reel_seconds_per_slide"]) if arguments.get("reel_seconds_per_slide") else None
+            reel_delay = feed_delay + max(0, int(arguments.get("reel_delay_minutes", 20)))
             out.update(
                 save_companion_reel_draft(
                     auth=auth,
@@ -1011,6 +1039,8 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
                     slide_bytes_list=pngs,
                     reel_caption=arguments.get("reel_caption", ""),
                     seconds_per_slide=sec,
+                    auto_publish=auto_pub,
+                    delay_minutes=reel_delay,
                 )
             )
         except Exception as exc:
@@ -1309,8 +1339,9 @@ async def call_tool(name: str, arguments: dict):
             ])
         if name == "render_and_save_carousel_draft":
             result = await anyio.to_thread.run_sync(render_and_save_carousel, arguments, personal)
+            mode_txt = "즉시 자동 발행 대기열 등록" if result["status"] == "QUEUE_PUBLISH" else "초안함 저장"
             reel_note = (
-                f" + 9:16 릴스 초안 동시 저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+                f" + 9:16 릴스 시차 자동 발행/저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
                 if result.get("reelDraftId")
                 else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
             )
@@ -1318,8 +1349,8 @@ async def call_tool(name: str, arguments: dict):
                 types.TextContent(
                     type="text",
                     text=(
-                        f"@{result['account']} 공식 매거진 템플릿으로 {result['slideCount']}장 렌더링 후 "
-                        f"Studio 초안함에 저장했습니다. 피드 초안 ID {result['draftId']}." + reel_note
+                        f"@{result['account']} 공식 매거진 템플릿 {result['slideCount']}장 렌더링 및 {mode_txt} 완료! "
+                        f"(피드 ID {result['draftId']})" + reel_note
                     ),
                 )
             ])
@@ -1328,13 +1359,14 @@ async def call_tool(name: str, arguments: dict):
         result = await anyio.to_thread.run_sync(save_image, arguments, personal)
     except TransferError as exc:
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
+    mode_txt = "인스타그램 즉시 자동 발행 대기열 등록" if result["status"] == "QUEUE_PUBLISH" else "초안함 저장"
     reel_note = (
-        f" + 9:16 릴스 초안 동시 저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+        f" + 9:16 릴스 시차 자동 발행/저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
         if result.get("reelDraftId")
         else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
     )
     return types.CallToolResult(structuredContent=result, content=[
-        types.TextContent(type="text", text=f"Studio 초안함에 저장했습니다. 피드 초안 ID {result['draftId']}." + reel_note)
+        types.TextContent(type="text", text=f"{mode_txt} 완료! (피드 ID {result['draftId']})" + reel_note)
     ])
 
 
