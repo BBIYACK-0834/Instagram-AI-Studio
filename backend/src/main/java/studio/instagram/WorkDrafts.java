@@ -83,6 +83,25 @@ class WorkDrafts {
         });
     }
 
+    UUID saveReel(String code, JsonNode body) {
+        Target initial = target(code, false);
+        return studio.tx.execute(status -> {
+            studio.config(initial.owner(), initial.account(), true);
+            Target account = target(code, true);
+            UUID id = insertReel(account, body);
+            studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
+            return id;
+        });
+    }
+
+    UUID savePersonalReel(String accountHint, JsonNode body) {
+        Target account = primaryTarget(accountHint);
+        return studio.tx.execute(status -> {
+            studio.config(account.owner(), account.account(), true);
+            return insertReel(account, body);
+        });
+    }
+
     UUID resolveOwner(String code, boolean personal, String accountHint) {
         return personal ? primaryTarget(accountHint).owner() : target(code, false).owner();
     }
@@ -221,6 +240,34 @@ class WorkDrafts {
             studio.db.update("INSERT INTO studio_work_images(run_id,page,jpeg) VALUES (?,?,?)", id, index + 1, jpegs.get(index));
         }
         studio.event(id, "WORK_DRAFT", "work_image_received");
+        return id;
+    }
+
+    private UUID insertReel(Target account, JsonNode body) {
+        String caption = body.path("caption").asText();
+        String title = body.path("title").asText().strip();
+        if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
+            throw ContentStudio.bad("invalid_work_caption");
+        }
+        UUID id;
+        String rawId = body.path("draftId").asText("").strip();
+        try {
+            id = rawId.isEmpty() ? UUID.randomUUID() : UUID.fromString(rawId);
+        } catch (IllegalArgumentException ex) {
+            throw ContentStudio.bad("invalid_work_reel");
+        }
+        var assets = studio.json.createArrayNode().add("reel.mp4");
+        var plan = studio.json.createObjectNode().put("title", title.isBlank() ? "Work 릴스 초안" : title)
+                .put("caption", caption);
+        plan.putArray("hashtags");
+        plan.putArray("scenes").addObject().put("script", "").put("seconds", 3);
+        plan.putArray("sources");
+        studio.db.update("""
+                INSERT INTO studio_runs(id,owner_id,account_id,format,mode,state,brand,evidence,history,
+                                        plan,assets,source)
+                VALUES (?,?,?,'REEL','MANUAL','WORK_DRAFT','{}','[]','[]',?::jsonb,?::jsonb,'WORK')
+                """, id, account.owner(), account.account(), plan.toString(), assets.toString());
+        studio.event(id, "WORK_DRAFT", "work_reel_received");
         return id;
     }
 

@@ -59,6 +59,13 @@ BANNED_AI_PHRASES = (
     "~를 제공합니다",
     "제공합니다",
     "연동 확인 필요",
+    "AI 일러스트",
+    "AI로 제작",
+    "AI 생성",
+    "AI 창작",
+    "AI 이미지",
+    "AI가 그린",
+    "인공지능으로 제작",
     "TODO",
     "TBD",
 )
@@ -456,9 +463,6 @@ def validate_draft_guardrails(
         suggestions.append("1장 썸네일 훅에 구체적 숫자, 질문('?'), 손실회피('안 하면'), 또는 공감 고백('진작') 중 하나를 넣으면 클릭률이 올라갑니다.")
     score = max(0, min(100, score))
 
-    if uses_ai_media:
-        suggestions.append("AI 생성 이미지/영상이 포함되었으므로 Instagram 업로드 시 고급 설정에서 'AI 정보(AI Info)' 라벨을 활성화하세요.")
-
     has_error = any(v["severity"] == "error" for v in violations)
     has_warning = any(v["severity"] == "warning" for v in violations)
     status = "REJECT" if has_error else ("REWRITE" if has_warning else "PASS")
@@ -471,5 +475,4 @@ def validate_draft_guardrails(
         "violationCount": len(violations),
         "violations": violations,
         "fixSuggestions": suggestions,
-        "aiInfoLabelRequired": uses_ai_media,
     }

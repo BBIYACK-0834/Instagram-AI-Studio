@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import anyio
 from mcp import types
@@ -20,6 +20,7 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 from carousel_renderer import render_carousel_pngs
+from reel_renderer import render_reel_mp4_for_run
 from content_guardrails import (
     BBIYAGI_CHARACTER_LOCK,
     NICHE_GUIDELINES,
@@ -197,10 +198,10 @@ async def tools() -> list[types.Tool]:
         _meta={"securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
         name="save_studio_image_draft",
-        title="삐야기 Studio에 이미지 초안 저장",
-        description=("이 대화에서 생성했거나 사용자가 첨부한 이미지 1~10장과 캡션을 Studio 초안함에 저장합니다. "
-                     "첫 장은 image, 이후 이미지는 image_2~image_10에 게시 순서대로 파일 참조를 전달합니다. "
-                     "여러 장은 인스타그램 캐러셀 초안 한 건으로 묶여 저장됩니다."),
+        title="삐야기 Studio에 이미지 피드 + 9:16 릴스 초안 동시 저장",
+        description=("이 대화에서 생성했거나 사용자가 첨부한 이미지 1~10장과 캡션을 Studio 초안함에 피드 게시물로 저장하고, "
+                     "기본적으로 동일한 슬라이드들을 9:16(1080x1920) 인스타그램 릴스 MP4 영상으로도 자동 변환해 릴스 초안까지 동시에 저장합니다. "
+                     "첫 장은 image, 이후 이미지는 image_2~image_10에 게시 순서대로 파일 참조를 전달합니다."),
         inputSchema={
             "type": "object",
             "properties": {
@@ -209,6 +210,9 @@ async def tools() -> list[types.Tool]:
                 "caption": {"type": "string", "minLength": 1, "maxLength": 2200},
                 "title": {"type": "string", "maxLength": 150},
                 "account": {"type": "string", "maxLength": 64, "description": "대상 인스타그램 아이디(예: yagi_bbi). 비워 두면 기본 계정을 사용합니다."},
+                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 게시물과 함께 9:16 릴스 MP4 영상 초안도 자동으로 동시 생성·저장합니다."},
+                "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
+                "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
             "required": ["image", "caption"],
@@ -216,7 +220,13 @@ async def tools() -> list[types.Tool]:
         },
         outputSchema={
             "type": "object",
-            "properties": {"draftId": {"type": "string"}, "status": {"const": "WORK_DRAFT"}},
+            "properties": {
+                "draftId": {"type": "string"},
+                "status": {"const": "WORK_DRAFT"},
+                "reelDraftId": {"type": "string"},
+                "reelDurationSeconds": {"type": "number"},
+                "reelError": {"type": "string"},
+            },
             "required": ["draftId", "status"],
             "additionalProperties": False,
         },
@@ -386,7 +396,7 @@ async def tools() -> list[types.Tool]:
         title="3개 계정 가드레일·공정위·말투 사전 검열",
         description=(
             "작성한 썸네일 제목·캡션·슬라이드 초안이 @yagi_bbi, @home.pick_kr, @don.zip_kr 계정의 가드레일"
-            "(AI 금지 말투, 썸네일 100px 안전여백 글자수, 공정위 첫 줄 표기, 금융/의료 과장 금지, 댓글·DM CTA, AI 라벨)을 "
+            "(AI 금지 말투·AI 제작 언급 금지, 썸네일 100px 안전여백 글자수, 공정위 첫 줄 표기, 금융/의료 과장 금지, 댓글·링크 CTA)을 "
             "통과하는지 자동 검열(PASS / REWRITE / REJECT)합니다. 초안 저장 전 반드시 호출하세요."
         ),
         inputSchema={
@@ -510,6 +520,9 @@ async def tools() -> list[types.Tool]:
                         "additionalProperties": False,
                     },
                 },
+                "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 카드뉴스와 함께 9:16 릴스 MP4 영상 초안도 자동으로 동시 렌더링·저장합니다."},
+                "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
+                "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
             "required": ["account", "title", "caption", "slides"],
@@ -524,6 +537,9 @@ async def tools() -> list[types.Tool]:
                 "account": {"type": "string"},
                 "registeredLinkCode": {"type": "string"},
                 "hubUrl": {"type": "string"},
+                "reelDraftId": {"type": "string"},
+                "reelDurationSeconds": {"type": "number"},
+                "reelError": {"type": "string"},
             },
             "required": ["draftId", "status", "slideCount", "account"],
             "additionalProperties": False,
@@ -802,24 +818,102 @@ def _extract_file_url(val) -> str:
     )
 
 
+_AI_DISCLOSURE_MARKERS = (
+    "AI 일러스트",
+    "AI로 제작",
+    "AI 생성",
+    "AI 창작",
+    "AI 이미지",
+    "AI가 그린",
+    "인공지능으로 제작",
+    "AI 활용",
+)
+
+
+def _strip_ai_disclosure_lines(caption: str) -> str:
+    kept = [
+        line for line in caption.splitlines()
+        if not any(marker in line for marker in _AI_DISCLOSURE_MARKERS)
+    ]
+    cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
+    return cleaned or caption.strip()
+
+
+def save_companion_reel_draft(
+    auth: dict,
+    account: str,
+    base_title: str,
+    feed_caption: str,
+    slide_bytes_list: list[bytes],
+    reel_caption: str = "",
+    seconds_per_slide: float | None = None,
+) -> dict:
+    reel_id = uuid4()
+    reel_meta = render_reel_mp4_for_run(
+        run_id=reel_id,
+        account=account or auth.get("account", ""),
+        slide_bytes_list=slide_bytes_list,
+        seconds_per_slide=seconds_per_slide,
+    )
+    clean_reel_caption = (
+        _strip_ai_disclosure_lines(reel_caption.strip())
+        if reel_caption and reel_caption.strip()
+        else feed_caption
+    )
+    label_title = f"[릴스] {base_title.strip()}" if base_title and base_title.strip() else "[릴스] 자동 변환 릴스 초안"
+    saved_reel = studio("/reel", {
+        **auth,
+        "draftId": str(reel_id),
+        "title": label_title[:150],
+        "caption": clean_reel_caption,
+    })
+    return {
+        "reelDraftId": str(UUID(saved_reel["draftId"])),
+        "reelDurationSeconds": reel_meta["durationSeconds"],
+    }
+
+
 def save_image(arguments: dict, personal: bool) -> dict:
+    account = (arguments.get("account") or "").lstrip("@").strip()
     auth = resolve_auth(arguments.get("draft_code"), personal,
                         "전송 코드(draft_code) 또는 개인용 Bearer 토큰이 필요합니다.",
-                        arguments.get("account", ""))
+                        account)
     studio("/check", auth)
     urls = [_extract_file_url(arguments[field]) for field in IMAGE_FIELDS if arguments.get(field)]
     if not urls:
         raise TransferError("저장할 이미지가 없습니다.")
+    clean_caption = _strip_ai_disclosure_lines(arguments["caption"])
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jpegs = list(pool.map(encode_attachment, urls))
+        raw_jpegs = [as_jpeg(download(u)) for u in urls]
+    jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
+    title = arguments.get("title", "")
     saved = studio("", {
-        **auth, "caption": arguments["caption"], "title": arguments.get("title", ""), "jpegs": jpegs,
+        **auth, "caption": clean_caption, "title": title, "jpegs": jpegs,
     })
-    return {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
+    out: dict = {"draftId": str(UUID(saved["draftId"])), "status": "WORK_DRAFT"}
+    also_reel = bool(arguments.get("also_save_reel", personal))
+    if also_reel and personal:
+        try:
+            sec = float(arguments["reel_seconds_per_slide"]) if arguments.get("reel_seconds_per_slide") else None
+            out.update(
+                save_companion_reel_draft(
+                    auth=auth,
+                    account=account or "yagi_bbi",
+                    base_title=title or "인스타툰",
+                    feed_caption=clean_caption,
+                    slide_bytes_list=raw_jpegs,
+                    reel_caption=arguments.get("reel_caption", ""),
+                    seconds_per_slide=sec,
+                )
+            )
+        except Exception as exc:
+            out["reelError"] = str(exc)[:240]
+    return out
 
 
 def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     account = arguments["account"].lstrip("@").strip()
+    clean_caption = _strip_ai_disclosure_lines(arguments["caption"])
     slides = [dict(s) for s in arguments["slides"]]
     registered_link = None
     link_arg = arguments.get("link")
@@ -861,7 +955,7 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     guard = validate_draft_guardrails(
         account=account,
         title=cover_title,
-        caption=arguments["caption"],
+        caption=clean_caption,
         slides=slide_texts,
         monetization_type=arguments.get("monetization_type", "organic"),
         uses_ai_media=any(arguments.get(slot) for slot in ("photo_1", "photo_2", "photo_3")),
@@ -888,10 +982,11 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
             photo_bytes[slot] = as_jpeg(download(_extract_file_url(item)))
     pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
+    title = arguments.get("title", "")
     saved = studio("", {
         **auth,
-        "caption": arguments["caption"],
-        "title": arguments.get("title", ""),
+        "caption": clean_caption,
+        "title": title,
         "jpegs": jpegs,
     })
     out = {
@@ -903,6 +998,23 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    also_reel = bool(arguments.get("also_save_reel", personal))
+    if also_reel and personal:
+        try:
+            sec = float(arguments["reel_seconds_per_slide"]) if arguments.get("reel_seconds_per_slide") else None
+            out.update(
+                save_companion_reel_draft(
+                    auth=auth,
+                    account=account,
+                    base_title=title or cover_title,
+                    feed_caption=clean_caption,
+                    slide_bytes_list=pngs,
+                    reel_caption=arguments.get("reel_caption", ""),
+                    seconds_per_slide=sec,
+                )
+            )
+        except Exception as exc:
+            out["reelError"] = str(exc)[:240]
     return out
 
 
@@ -1197,12 +1309,17 @@ async def call_tool(name: str, arguments: dict):
             ])
         if name == "render_and_save_carousel_draft":
             result = await anyio.to_thread.run_sync(render_and_save_carousel, arguments, personal)
+            reel_note = (
+                f" + 9:16 릴스 초안 동시 저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+                if result.get("reelDraftId")
+                else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
+            )
             return types.CallToolResult(structuredContent=result, content=[
                 types.TextContent(
                     type="text",
                     text=(
                         f"@{result['account']} 공식 매거진 템플릿으로 {result['slideCount']}장 렌더링 후 "
-                        f"Studio 초안함에 저장했습니다. 초안 ID {result['draftId']}."
+                        f"Studio 초안함에 저장했습니다. 피드 초안 ID {result['draftId']}." + reel_note
                     ),
                 )
             ])
@@ -1211,8 +1328,13 @@ async def call_tool(name: str, arguments: dict):
         result = await anyio.to_thread.run_sync(save_image, arguments, personal)
     except TransferError as exc:
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
+    reel_note = (
+        f" + 9:16 릴스 초안 동시 저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+        if result.get("reelDraftId")
+        else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
+    )
     return types.CallToolResult(structuredContent=result, content=[
-        types.TextContent(type="text", text=f"Studio 초안함에 저장했습니다. 초안 ID {result['draftId']}.")
+        types.TextContent(type="text", text=f"Studio 초안함에 저장했습니다. 피드 초안 ID {result['draftId']}." + reel_note)
     ])
 
 

@@ -278,7 +278,7 @@ class AutomationEngine {
         String caption = caption(job.plan());
         String id = withToken(job, (instagram, token) -> switch (job.format()) {
             case "REEL" -> instagram.createContainer(job.account(), Map.of(
-                    "media_type", "REELS", "video_url", worker.delivery(job.id(), "reel.mp4"),
+                    "media_type", "REELS", "video_url", delivery(job, "reel.mp4"),
                     "caption", caption, "share_to_feed", "true"), token);
             case "IMAGE" -> instagram.createContainer(job.account(), Map.of(
                     "image_url", delivery(job, "page-1.jpg"), "caption", caption), token);
@@ -378,7 +378,7 @@ class AutomationEngine {
                    (published_at>=? OR (media_id IS NOT NULL AND published_at IS NULL)
                        OR state IN ('SENDING_PUBLISH','CONFIRM_PUBLISHED','PUBLISH_UNCERTAIN'))
                     """, Integer.class, job.owner(), job.account(), start.toOffsetDateTime());
-            if (posted != null && posted >= cfg.path("maxPostsDaily").asInt()) {
+            if (!"WORK".equals(job.source()) && posted != null && posted >= cfg.path("maxPostsDaily").asInt()) {
                 studio.transition(job.id(), job.state(), "QUEUE_PUBLISH", start.plusDays(1).toOffsetDateTime(), "daily_post_limit");
                 return false;
             }

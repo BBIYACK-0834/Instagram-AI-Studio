@@ -610,7 +610,7 @@ function RunView({ root, run, working, act }: {
       {!!run.plan.sources.length && <><h4>참고 출처</h4><ul>{run.plan.sources.map((source,index) => <li key={index}>{source}</li>)}</ul></>}
     </section>}
     {!!run.assets?.length && <section className="panel studio-panel">
-      <h3>{run.source === 'WORK' ? '이미지 미리보기' : '제작 결과'}</h3>
+      <h3>{run.source === 'WORK' ? (run.format === 'REEL' ? '릴스 영상 미리보기' : '이미지 미리보기') : '제작 결과'}</h3>
       <div className="studio-assets">{run.assets.map(file => {
         const url = root + '/runs/' + run.id + '/assets/' + file;
         const page = Number(file.match(/^page-(\d+)\.jpg$/)?.[1]);

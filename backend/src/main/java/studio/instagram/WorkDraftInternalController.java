@@ -54,6 +54,17 @@ class WorkDraftInternalController {
         return Map.of("draftId", id);
     }
 
+    @PostMapping("/reel")
+    @ResponseStatus(HttpStatus.CREATED)
+    Map<String, UUID> saveReel(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+                               @RequestBody JsonNode body) {
+        drafts.authenticate(key);
+        UUID id = body.path("personal").asBoolean(false)
+                ? drafts.savePersonalReel(body.path("account").asText(""), body)
+                : drafts.saveReel(body.path("code").asText(), body);
+        return Map.of("draftId", id);
+    }
+
     @PostMapping("/naver-draft")
     @ResponseStatus(HttpStatus.CREATED)
     Map<String, UUID> saveNaverDraft(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,

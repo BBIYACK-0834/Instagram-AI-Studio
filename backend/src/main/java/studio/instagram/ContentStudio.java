@@ -402,7 +402,7 @@ class ContentStudio {
         node.put("mode", "SEMI").put("format", "COMIC").put("goal", "").put("audience", "")
                 .put("categories", "").put("style", "").put("font", "NOTO").put("color", "#302153")
                 .put("transition", "CUT").put("reelRatio", "9:16").put("subtitles", true).put("pageCount", 4)
-                .put("maxPostsDaily", 1).put("everyHours", 24).put("dailyBudgetCents", 0)
+                .put("maxPostsDaily", 6).put("everyHours", 24).put("dailyBudgetCents", 0)
                 .put("monthlyBudgetCents", 0).put("running", false).put("paused", false);
         ObjectNode weights = node.putObject("weights");
         for (int i = 0; i < WEIGHTS.size(); i++) weights.put(WEIGHTS.get(i), DEFAULT_WEIGHTS.get(i));

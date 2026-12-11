@@ -37,10 +37,12 @@ from work_mcp import (
     WORK_IMAGE_FORMATS,
     DraftImageError,
     TransferError,
+    _strip_ai_disclosure_lines,
     as_jpeg,
     build_guidelines,
     download as download_oai_attachment,
     fetch_korean_trends,
+    save_companion_reel_draft,
     studio,
 )
 
@@ -946,6 +948,20 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    if bool(body.get("also_save_reel", True)):
+        try:
+            raw_slides = [base64.b64decode(j) for j in jpegs]
+            out.update(
+                save_companion_reel_draft(
+                    auth=auth,
+                    account=account,
+                    base_title=title or "인스타툰",
+                    feed_caption=caption,
+                    slide_bytes_list=raw_slides,
+                )
+            )
+        except Exception as exc:
+            out["reelError"] = str(exc)[:240]
     return out
 
 
@@ -961,7 +977,7 @@ async def action_split_instatoon_sheet(body: dict, request: FastAPIRequest, toke
 
 def _sync_save_image_draft(body: dict) -> dict:
     account = str(body.get("account") or "yagi_bbi").lstrip("@").strip().lower()
-    caption = str(body.get("caption") or "").strip()
+    caption = _strip_ai_disclosure_lines(str(body.get("caption") or ""))
     title = str(body.get("title") or "").strip()
     if not caption:
         raise TransferError("caption이 비어 있습니다.")
@@ -981,7 +997,8 @@ def _sync_save_image_draft(body: dict) -> dict:
     auth = {"code": "", "personal": True, "account": account}
     studio("/check", auth)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        jpegs = [base64.b64encode(as_jpeg(download_oai_attachment(u))).decode() for u in urls]
+        raw_jpegs = [as_jpeg(download_oai_attachment(u)) for u in urls]
+    jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs})
     out: dict[str, Any] = {
         "draftId": str(UUID(saved["draftId"])),
@@ -993,6 +1010,19 @@ def _sync_save_image_draft(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    if bool(body.get("also_save_reel", True)):
+        try:
+            out.update(
+                save_companion_reel_draft(
+                    auth=auth,
+                    account=account,
+                    base_title=title or "인스타툰",
+                    feed_caption=caption,
+                    slide_bytes_list=raw_jpegs,
+                )
+            )
+        except Exception as exc:
+            out["reelError"] = str(exc)[:240]
     return out
 
 
@@ -1008,7 +1038,7 @@ async def action_save_image_draft(body: dict, request: FastAPIRequest, token: st
 
 def _sync_render_carousel(body: dict) -> dict:
     account = str(body.get("account") or "").lstrip("@").strip().lower()
-    caption = str(body.get("caption") or "").strip()
+    caption = _strip_ai_disclosure_lines(str(body.get("caption") or ""))
     title = str(body.get("title") or "").strip()
     raw_slides = body.get("slides")
     if not isinstance(raw_slides, list) or not 4 <= len(raw_slides) <= 10:
@@ -1094,6 +1124,19 @@ def _sync_render_carousel(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    if bool(body.get("also_save_reel", True)):
+        try:
+            out.update(
+                save_companion_reel_draft(
+                    auth=auth,
+                    account=account,
+                    base_title=title or cover_title,
+                    feed_caption=caption,
+                    slide_bytes_list=pngs,
+                )
+            )
+        except Exception as exc:
+            out["reelError"] = str(exc)[:240]
     return out
 
 
