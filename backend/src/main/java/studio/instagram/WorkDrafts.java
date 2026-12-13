@@ -69,13 +69,15 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(initial.owner(), initial.account(), true);
             Target account = target(code, true);
-            UUID id = insert(account, body, false);
+            UUID id = insert(account, body, false).draftId();
             studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
     }
 
-    UUID savePersonal(String accountHint, JsonNode body) {
+    record SavedDraft(UUID draftId, String status, OffsetDateTime publishAt) {}
+
+    SavedDraft savePersonal(String accountHint, JsonNode body) {
         Target account = primaryTarget(accountHint);
         return studio.tx.execute(status -> {
             studio.config(account.owner(), account.account(), true);
@@ -88,13 +90,13 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(initial.owner(), initial.account(), true);
             Target account = target(code, true);
-            UUID id = insertReel(account, body, false);
+            UUID id = insertReel(account, body, false).draftId();
             studio.db.update("UPDATE studio_work_codes SET consumed_at=now(),draft_id=? WHERE token_hash=?", id, digest(code));
             return id;
         });
     }
 
-    UUID savePersonalReel(String accountHint, JsonNode body) {
+    SavedDraft savePersonalReel(String accountHint, JsonNode body) {
         Target account = primaryTarget(accountHint);
         return studio.tx.execute(status -> {
             studio.config(account.owner(), account.account(), true);
@@ -180,7 +182,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.settings(owner, account);
-            return insert(new Target(owner, account), fields, false);
+            return insert(new Target(owner, account), fields, false).draftId();
         });
     }
 
@@ -196,7 +198,7 @@ class WorkDrafts {
         return studio.tx.execute(status -> {
             studio.config(owner, account, true);
             studio.settings(owner, account);
-            return insert(new Target(owner, account), fields, false);
+            return insert(new Target(owner, account), fields, false).draftId();
         });
     }
 
@@ -234,7 +236,7 @@ class WorkDrafts {
         return delayMinutes > 0 ? now.plusMinutes(delayMinutes) : now.plusSeconds(10);
     }
 
-    private UUID insert(Target account, JsonNode body, boolean allowAutoPublish) {
+    private SavedDraft insert(Target account, JsonNode body, boolean allowAutoPublish) {
         String caption = body.path("caption").asText();
         String title = body.path("title").asText().strip();
         if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
@@ -264,11 +266,16 @@ class WorkDrafts {
         for (int index = 0; index < jpegs.size(); index++) {
             studio.db.update("INSERT INTO studio_work_images(run_id,page,jpeg) VALUES (?,?,?)", id, index + 1, jpegs.get(index));
         }
-        studio.event(id, state, publishAt != null ? "publish_now_requested" : "work_image_received");
-        return id;
+        String event = "work_image_received";
+        if (publishAt != null) {
+            boolean scheduled = body.path("delayMinutes").asInt() > 0 || !body.path("publishAt").asText("").isBlank();
+            event = scheduled ? "auto_feed_publish_scheduled" : "publish_now_requested";
+        }
+        studio.event(id, state, event);
+        return new SavedDraft(id, state, publishAt);
     }
 
-    private UUID insertReel(Target account, JsonNode body, boolean allowAutoPublish) {
+    private SavedDraft insertReel(Target account, JsonNode body, boolean allowAutoPublish) {
         String caption = body.path("caption").asText();
         String title = body.path("title").asText().strip();
         if (caption.isBlank() || caption.codePointCount(0, caption.length()) > 2200 || title.length() > 150) {
@@ -295,7 +302,7 @@ class WorkDrafts {
                 VALUES (?,?,?,'REEL','MANUAL',?,'{}','[]','[]',?::jsonb,?::jsonb,'WORK',?,?)
                 """, id, account.owner(), account.account(), state, plan.toString(), assets.toString(), publishAt, publishAt);
         studio.event(id, state, publishAt != null ? "auto_reel_publish_scheduled" : "work_reel_received");
-        return id;
+        return new SavedDraft(id, state, publishAt);
     }
 
     private static byte[] decodeJpeg(String encoded) {

@@ -45,24 +45,26 @@ class WorkDraftInternalController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    Map<String, UUID> save(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+    WorkDrafts.SavedDraft save(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
                            @RequestBody JsonNode body) {
         drafts.authenticate(key);
-        UUID id = body.path("personal").asBoolean(false)
-                ? drafts.savePersonal(body.path("account").asText(""), body)
-                : drafts.save(body.path("code").asText(), body);
-        return Map.of("draftId", id);
+        if (body.path("personal").asBoolean(false)) {
+            return drafts.savePersonal(body.path("account").asText(""), body);
+        }
+        UUID id = drafts.save(body.path("code").asText(), body);
+        return new WorkDrafts.SavedDraft(id, "WORK_DRAFT", null);
     }
 
     @PostMapping("/reel")
     @ResponseStatus(HttpStatus.CREATED)
-    Map<String, UUID> saveReel(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
+    WorkDrafts.SavedDraft saveReel(@RequestHeader(value = "X-Studio-Worker", defaultValue = "") String key,
                                @RequestBody JsonNode body) {
         drafts.authenticate(key);
-        UUID id = body.path("personal").asBoolean(false)
-                ? drafts.savePersonalReel(body.path("account").asText(""), body)
-                : drafts.saveReel(body.path("code").asText(), body);
-        return Map.of("draftId", id);
+        if (body.path("personal").asBoolean(false)) {
+            return drafts.savePersonalReel(body.path("account").asText(""), body);
+        }
+        UUID id = drafts.saveReel(body.path("code").asText(), body);
+        return new WorkDrafts.SavedDraft(id, "WORK_DRAFT", null);
     }
 
     @PostMapping("/naver-draft")

@@ -226,7 +226,10 @@ async def tools() -> list[types.Tool]:
             "type": "object",
             "properties": {
                 "draftId": {"type": "string"},
-                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH"]},
+                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH", "UNKNOWN"]},
+                "publishAt": {"type": ["string", "null"]},
+                "reelStatus": {"type": "string"},
+                "reelPublishAt": {"type": ["string", "null"]},
                 "reelDraftId": {"type": "string"},
                 "reelDurationSeconds": {"type": "number"},
                 "reelError": {"type": "string"},
@@ -539,7 +542,10 @@ async def tools() -> list[types.Tool]:
             "type": "object",
             "properties": {
                 "draftId": {"type": "string"},
-                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH"]},
+                "status": {"type": "string", "enum": ["WORK_DRAFT", "QUEUE_PUBLISH", "UNKNOWN"]},
+                "publishAt": {"type": ["string", "null"]},
+                "reelStatus": {"type": "string"},
+                "reelPublishAt": {"type": ["string", "null"]},
                 "slideCount": {"type": "integer"},
                 "account": {"type": "string"},
                 "registeredLinkCode": {"type": "string"},
@@ -893,7 +899,13 @@ def save_companion_reel_draft(
     return {
         "reelDraftId": str(UUID(saved_reel["draftId"])),
         "reelDurationSeconds": reel_meta["durationSeconds"],
+        "reelStatus": saved_reel.get("status", "UNKNOWN"),
+        "reelPublishAt": saved_reel.get("publishAt"),
     }
+
+
+def save_status_label(status: str | None) -> str:
+    return {"QUEUE_PUBLISH": "발행 대기열 등록", "WORK_DRAFT": "초안함 저장"}.get(status, "저장 상태 확인 필요")
 
 
 def save_image(arguments: dict, personal: bool) -> dict:
@@ -922,7 +934,8 @@ def save_image(arguments: dict, personal: bool) -> dict:
     })
     out: dict = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+        "status": saved.get("status", "UNKNOWN"),
+        "publishAt": saved.get("publishAt"),
     }
     if (account or "yagi_bbi").lower() == "yagi_bbi":
         record_episode_published(title, clean_caption)
@@ -940,7 +953,7 @@ def save_image(arguments: dict, personal: bool) -> dict:
                     slide_bytes_list=raw_jpegs,
                     reel_caption=arguments.get("reel_caption", ""),
                     seconds_per_slide=sec,
-                    auto_publish=auto_pub,
+                    auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=reel_delay,
                 )
             )
@@ -1033,7 +1046,8 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     })
     out = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+        "status": saved.get("status", "UNKNOWN"),
+        "publishAt": saved.get("publishAt"),
         "slideCount": len(jpegs),
         "account": account,
     }
@@ -1054,7 +1068,7 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
                     slide_bytes_list=pngs,
                     reel_caption=arguments.get("reel_caption", ""),
                     seconds_per_slide=sec,
-                    auto_publish=auto_pub,
+                    auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=reel_delay,
                 )
             )
@@ -1375,9 +1389,9 @@ async def call_tool(name: str, arguments: dict):
             ])
         if name == "render_and_save_carousel_draft":
             result = await anyio.to_thread.run_sync(render_and_save_carousel, arguments, personal)
-            mode_txt = "즉시 자동 발행 대기열 등록" if result["status"] == "QUEUE_PUBLISH" else "초안함 저장"
+            mode_txt = save_status_label(result["status"])
             reel_note = (
-                f" + 9:16 릴스 시차 자동 발행/저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+                f" + 9:16 릴스 {save_status_label(result.get('reelStatus'))}(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
                 if result.get("reelDraftId")
                 else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
             )
@@ -1385,7 +1399,7 @@ async def call_tool(name: str, arguments: dict):
                 types.TextContent(
                     type="text",
                     text=(
-                        f"@{result['account']} 공식 매거진 템플릿 {result['slideCount']}장 렌더링 및 {mode_txt} 완료! "
+                        f"@{result['account']} 공식 매거진 템플릿 {result['slideCount']}장 렌더링 및 {mode_txt}. "
                         f"(피드 ID {result['draftId']})" + reel_note
                     ),
                 )
@@ -1395,14 +1409,14 @@ async def call_tool(name: str, arguments: dict):
         result = await anyio.to_thread.run_sync(save_image, arguments, personal)
     except TransferError as exc:
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=str(exc))])
-    mode_txt = "인스타그램 즉시 자동 발행 대기열 등록" if result["status"] == "QUEUE_PUBLISH" else "초안함 저장"
+    mode_txt = save_status_label(result["status"])
     reel_note = (
-        f" + 9:16 릴스 시차 자동 발행/저장 완료(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
+        f" + 9:16 릴스 {save_status_label(result.get('reelStatus'))}(릴스 ID {result['reelDraftId']}, {result.get('reelDurationSeconds')}초)."
         if result.get("reelDraftId")
         else (f" (릴스 변환 오류: {result['reelError']})" if result.get("reelError") else "")
     )
     return types.CallToolResult(structuredContent=result, content=[
-        types.TextContent(type="text", text=f"{mode_txt} 완료! (피드 ID {result['draftId']})" + reel_note)
+        types.TextContent(type="text", text=f"{mode_txt}. (피드 ID {result['draftId']})" + reel_note)
     ])
 
 

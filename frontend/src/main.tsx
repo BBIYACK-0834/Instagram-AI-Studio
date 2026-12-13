@@ -7,6 +7,7 @@ import {
 import { api, errorMessage, instagramLink, mediaLink, nextPage } from './api';
 import type { Account, Media, Page, PerformanceReport, Profile, Session } from './api';
 import { InstagramSetup, instagramSetupState } from './InstagramSetup';
+import { Operations } from './Operations';
 import { ContentStudio } from './ContentStudio';
 import { NaverBlog } from './NaverBlog';
 import './style.css';
@@ -235,9 +236,13 @@ function App() {
     return !outcome || outcome === 'connected' ? '' : errorMessage(outcome);
   });
   const [busy, setBusy] = useState(false);
+  const [initialRun, setInitialRun] = useState<string>();
   const [selectedId, setSelectedId] = useState('');
   const [view, setView] = useState<'overview' | 'settings' | 'instagram' | 'naver'>('overview');
   const [instagramView, setInstagramView] = useState<'media' | 'studio'>('media');
+  useEffect(() => {
+    if (view !== 'instagram' || instagramView !== 'studio') setInitialRun(undefined);
+  }, [view, instagramView]);
   const [setupOpen, setSetupOpen] = useState(() => new URLSearchParams(location.search).get('setup') === 'instagram');
   const [confirm, setConfirm] = useState<Account>();
   const refreshSession = useCallback(async () => {
@@ -292,16 +297,23 @@ function App() {
     <main className="workspace">
       <header className="workspace-header">
         <div><h1>{{ overview: '대시보드', instagram: '인스타그램', naver: '네이버 블로그', settings: '계정 설정' }[view]}</h1>
-          <p>{{ overview: '운영할 채널을 선택하세요.', instagram: 'Instagram 게시물과 제작·발행 작업을 관리하세요.',
+          <p>{{ overview: '연결한 계정의 게시 일정과 처리할 작업을 확인하세요.', instagram: 'Instagram 게시물과 제작·발행 작업을 관리하세요.',
             naver: '원고를 저장하고 네이버 예약 등록을 관리하세요.', settings: '연결된 Instagram 계정과 인증 상태를 관리하세요.' }[view]}</p></div>
         {view === 'instagram' && current && <label className="account-picker"><Instagram size={17} />
-          <select aria-label="Instagram 계정" value={current.id} onChange={event => setSelectedId(event.target.value)}>
+          <select aria-label="Instagram 계정" value={current.id} onChange={event => { setInitialRun(undefined); setSelectedId(event.target.value); }}>
             {session.accounts.map(account => <option key={account.id} value={account.id}>@{account.username}</option>)}
           </select></label>}
         {view === 'settings' && <button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button>}
       </header>
       {status && <Notice>{status}</Notice>}
       {!ready && view === 'instagram' && <Notice>Instagram 연결 설정에서 서버와 접속 주소를 확인해 주세요.</Notice>}
+      <Operations visible={view === 'overview'} key={session.accounts.map(account => account.id).join(',')} accounts={session.accounts} settings={() => setView('settings')}
+        open={(accountId, runId) => {
+          setSelectedId(accountId);
+          setInitialRun(runId);
+          setInstagramView('studio');
+          setView('instagram');
+        }} />
       {view === 'overview' && <div className="channel-grid">
         <button className="panel channel-card" onClick={() => setView('instagram')}><Instagram size={26} /><b>인스타그램</b><span>{current ? '@' + current.username : '계정 연결'} · 콘텐츠·성과·예약</span></button>
         <button className="panel channel-card" onClick={() => setView('naver')}><FileText size={26} /><b>네이버 블로그</b><span>원고·예약 등록·실행 기록</span></button>
@@ -314,7 +326,7 @@ function App() {
       {view === 'instagram' && instagramView === 'media' && (current
         ? <AccountContent key={current.id + ':' + current.needsReconnect + ':' + current.expiresAt} account={current} refreshSession={refreshSession} reconnect={ready ? () => start('reconnect', current.id) : openSetup} />
         : <div className="panel empty"><h2>연결된 계정이 없습니다</h2><button className="button primary" disabled={busy} onClick={ready ? () => start('link') : openSetup}><Plus size={18} /> {ready ? '계정 연결' : 'Instagram 연결 설정'}</button></div>)}
-      {view === 'instagram' && instagramView === 'studio' && (current ? <ContentStudio key={current.id} account={current} /> : <p className="panel empty">계정 설정에서 Instagram 계정을 먼저 연결해 주세요.</p>)}
+      {view === 'instagram' && instagramView === 'studio' && (current ? <ContentStudio initialRun={initialRun} key={current.id + ':' + (initialRun ?? '')} account={current} /> : <p className="panel empty">계정 설정에서 Instagram 계정을 먼저 연결해 주세요.</p>)}
       {view === 'settings' && <section className="panel accounts-list" aria-label="연결된 계정">
         {!session.accounts.length && <p>연결된 계정이 없습니다.</p>}
         {session.accounts.map(account => <div className="account-row" key={account.id}>

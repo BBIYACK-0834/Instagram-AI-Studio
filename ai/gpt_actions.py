@@ -941,7 +941,8 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+        "status": saved.get("status", "UNKNOWN"),
+        "publishAt": saved.get("publishAt"),
         "account": account,
         "slideCount": len(jpegs),
         "conversionScore": guard["conversionScore"],
@@ -959,7 +960,7 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
                     base_title=title or "인스타툰",
                     feed_caption=caption,
                     slide_bytes_list=raw_slides,
-                    auto_publish=auto_pub,
+                    auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
                 )
             )
@@ -1006,7 +1007,8 @@ def _sync_save_image_draft(body: dict) -> dict:
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+        "status": saved.get("status", "UNKNOWN"),
+        "publishAt": saved.get("publishAt"),
         "account": account,
         "slideCount": len(jpegs),
         "conversionScore": guard["conversionScore"],
@@ -1023,7 +1025,7 @@ def _sync_save_image_draft(body: dict) -> dict:
                     base_title=title or "인스타툰",
                     feed_caption=caption,
                     slide_bytes_list=raw_jpegs,
-                    auto_publish=auto_pub,
+                    auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
                 )
             )
@@ -1123,7 +1125,8 @@ def _sync_render_carousel(body: dict) -> dict:
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
         "draftId": str(UUID(saved["draftId"])),
-        "status": "QUEUE_PUBLISH" if auto_pub else "WORK_DRAFT",
+        "status": saved.get("status", "UNKNOWN"),
+        "publishAt": saved.get("publishAt"),
         "slideCount": len(jpegs),
         "account": account,
         "conversionScore": guard["conversionScore"],
@@ -1140,7 +1143,7 @@ def _sync_render_carousel(body: dict) -> dict:
                     base_title=title or cover_title,
                     feed_caption=caption,
                     slide_bytes_list=pngs,
-                    auto_publish=auto_pub,
+                    auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
                 )
             )

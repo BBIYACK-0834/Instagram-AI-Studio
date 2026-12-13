@@ -180,12 +180,26 @@ class ContentStudio {
         return id;
     }
 
+    JsonNode linkSummary(UUID owner, String account) {
+        String username = accounts.list(owner).stream()
+                .filter(item -> item.id().equals(account))
+                .map(Accounts.AccountView::username)
+                .findFirst().orElseThrow(() -> new StudioError(HttpStatus.NOT_FOUND, "account_not_found"));
+        return worker.linkSummary(username);
+    }
+
     List<Map<String, Object>> runs(UUID owner, String account) {
         own(owner, account);
         return db.queryForList("""
                 SELECT id,format,mode,state,source,plan->>'title' AS title,created_at,publish_at,published_at,media_id,error_code
-                 FROM studio_runs WHERE owner_id=? AND account_id=? ORDER BY created_at DESC LIMIT 40
-                """, owner, account);
+                 FROM (
+                    SELECT id,format,mode,state,source,plan,created_at,publish_at,published_at,media_id,error_code,
+                           row_number() OVER (ORDER BY created_at DESC, id DESC) AS position
+                    FROM studio_runs WHERE owner_id=? AND account_id=?
+                 ) AS recent
+                 WHERE position <= 40 OR state = 'WORK_DRAFT' OR state IN %s
+                 ORDER BY position
+                """.formatted(ACTIVE), owner, account);
     }
 
     Map<String, Object> run(UUID owner, String account, UUID id) {

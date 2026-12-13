@@ -231,3 +231,27 @@ dialog::backdrop { background: #25183c99; }
 .naver-preview img { display: block; max-width: min(100%, 320px); margin-top: 10px; }
 details.studio-panel summary { cursor: pointer; font-weight: 700; }
 details.studio-panel summary svg { vertical-align: middle; }
+
+.operations { margin-bottom: 18px; padding: clamp(14px, 2vw, 24px); }
+.operations h2 { font-size: 1.15rem; }
+.operations select { border: 1px solid var(--line); border-radius: 10px; padding: 8px; max-width: 100%; color: var(--ink); background: white; }
+.operations .studio-actions { min-width: 0; }
+.operations .button { white-space: normal; overflow-wrap: anywhere; }
+.operation-row {
+  display: grid; width: 100%; grid-template-columns: 1fr 2fr 1.3fr auto; align-items: center;
+  text-align: left; gap: 14px; padding: 14px 4px; border: 0; border-top: 1px solid var(--line);
+  color: var(--ink); background: white; font-size: .92rem; overflow-wrap: anywhere;
+}
+.operation-row:hover { background: #faf8ff; }
+.operation-row span:first-child { color: var(--accent); font-weight: 650; }
+.operation-row small, .operations-note { display: block; color: var(--muted); font-size: .82rem; }
+.operations-note { margin-top: 12px; }
+@media (max-width: 720px) {
+  .operation-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .operation-row svg { grid-area: 1 / 2 / 4 / 3; }
+  .operation-row small { display: inline; margin-left: 6px; }
+}
+.link-summary { background: #f8f7fc; padding: 16px; border-radius: 12px; overflow-wrap: anywhere; }
+.link-summary p { margin-top: 6px; font-size: .94rem; }
+.link-summary b { color: var(--accent); }
+.link-summary small { color: var(--muted); }

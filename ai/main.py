@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from gpt_actions import router as gpt_actions_router
-from link_hub import record_click_and_get_url, render_hub_html, render_hub_index_html
+from link_hub import build_monetization_feedback, record_click_and_get_url, render_hub_html, render_hub_index_html
 from work_mcp import (
     MAX_DIRECT_UPLOAD,
     DraftImageError,
@@ -87,6 +87,20 @@ def internal(x_studio_worker: str = Header(default="")) -> None:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "up"}
+
+
+@app.post("/link-summary", dependencies=[Depends(internal)])
+def link_summary(payload: dict[str, str]) -> dict:
+    try:
+        report = build_monetization_feedback(payload["username"])
+    except ValueError:
+        return {"supported": False}
+    return {
+        "supported": True,
+        "clicks": report["totalClicks"],
+        "links": report["totalLinks"],
+        "top": next((item for item in report["topPerformingLinks"] if item["clicks"] > 0), None),
+    }
 
 
 @app.get("/l", response_class=HTMLResponse)

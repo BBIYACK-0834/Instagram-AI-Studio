@@ -32,6 +32,10 @@ class ContentWorkerClient {
         return call("/work/" + stage, payload.toString());
     }
 
+    JsonNode linkSummary(String username) {
+        return call("/link-summary", json.createObjectNode().put("username", username).toString());
+    }
+
     JsonNode trends() {
         return call("/trends", null);
     }

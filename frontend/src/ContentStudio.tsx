@@ -26,7 +26,7 @@ type Scene = { visual: string; script: string; seconds: number };
 type Plan = { title: string; topic: string; hook: string; caption: string; cta: string; hashtags: string[];
   scenes: Scene[]; sources: string[]; claims: string[]; research?: string };
 type Evidence = { id: string; title: string; url: string; category: string; kind: string; notes: string };
-type Run = { id: string; source?: string; format: string; mode: string; state: string; title: string | null; error_code: string | null;
+export type Run = { id: string; source?: string; format: string; mode: string; state: string; title: string | null; error_code: string | null;
   created_at: string; publish_at: string | null; published_at: string | null; media_id: string | null };
 type Detail = Run & {
   plan: Plan | null; assets: string[] | null; review: { passed: boolean; issues: string[]; revisePages: number[] } | null;
@@ -36,8 +36,8 @@ type Detail = Run & {
     evaluation: { score: number | null; comparablePosts: number; configuredWeightCoverage: number } }[];
 };
 const modes: Record<string, string> = { MANUAL: '수동 · 단계별 승인', SEMI: '반자동 · 게시 전 승인', AUTO: '완전 자동 · 통과 시 게시' };
-const formats: Record<string, string> = { COMIC:'인스타툰', CAROUSEL:'카드뉴스', REEL:'릴스', IMAGE:'단일 이미지', THUMBNAIL:'썸네일' };
-const states: Record<string, string> = {
+export const formats: Record<string, string> = { COMIC:'인스타툰', CAROUSEL:'카드뉴스', REEL:'릴스', IMAGE:'단일 이미지', THUMBNAIL:'썸네일' };
+export const states: Record<string, string> = {
   WORK_DRAFT:'Work 초안 · 승인 전',
   PLAN:'기획 중', APPROVE_PLAN:'기획 승인 대기', RENDER:'소재 제작 중', APPROVE_MEDIA:'소재 승인 대기',
   REVIEW:'품질 검수 중', REVIEW_REQUIRED:'검토 필요', APPROVE_PUBLISH:'게시 승인 대기', QUEUE_PUBLISH:'예약됨',
@@ -87,7 +87,7 @@ const faults: Record<string, string> = {
   daily_post_limit:'일일 게시 한도에 도달했습니다. 다음 날 다시 확인합니다.',
 };
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle:'short', timeStyle:'short', timeZone:'Asia/Seoul' });
-function date(value?: string | number | null) { return value == null ? '—' : dateFormat.format(new Date(value)); }
+export function date(value?: string | number | null) { return value == null ? '—' : dateFormat.format(new Date(value)); }
 function problem(error: unknown) {
   const code = error instanceof Error ? error.message : String(error);
   return faults[code] ?? errorMessage(error);
@@ -97,12 +97,12 @@ function jsonBody(body: unknown): RequestInit {
 }
 const EMPTY_SOURCE = { title:'', url:'', category:'', kind:'REFERENCE', notes:'' };
 
-export function ContentStudio({ account }: { account: Account }) {
+export function ContentStudio({ account, initialRun }: { account: Account; initialRun?: string }) {
   const root = '/accounts/' + account.id + '/studio';
   const [section, setSection] = useState<Section>('work');
   const [settings, setSettings] = useState<Settings>();
   const [runs, setRuns] = useState<Run[]>([]);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initialRun);
   const [detail, setDetail] = useState<Detail>();
   const [audience, setAudience] = useState<Record<string,number>>();
   const [loading, setLoading] = useState(true);
@@ -171,7 +171,11 @@ export function ContentStudio({ account }: { account: Account }) {
     try { await task(); setNotice(message); } catch (ex) { reportError(problem(ex)); } finally { setWorking(false); }
   }
 
-  function select(id: string) { setDetail(undefined); setSelected(id); setSection('work'); }
+  function select(id?: string) {
+    if (id !== selected) setDetail(undefined);
+    setSelected(id);
+    setSection('work');
+  }
   async function action(id: string, name: string, body: object) {
     await api<void>(root + '/runs/' + id + '/actions/' + name, { method:'POST', ...jsonBody(body) });
     setDetail(await api<Detail>(root + '/runs/' + id));
@@ -187,6 +191,11 @@ export function ContentStudio({ account }: { account: Account }) {
     <div aria-live="polite">{error && <p className="notice"><CircleAlert size={17} />{error}</p>}{notice && <p className="studio-message">{notice}</p>}</div>
     {!settings && <button className="button subtle" disabled={working} onClick={() => void perform(refresh)}>다시 불러오기</button>}
     {settings && section === 'work' && <>
+      {selected && <div className="studio-actions">
+        <button className="button subtle" disabled={working} onClick={() => select()}>← 초안 목록</button>
+        <span>@{account.username}</span>
+      </div>}
+      {!selected && <>
       <MonetizationPromptBuilder username={account.username} notify={msg => { setNotice(msg); setError(''); }} />
       <section className="panel studio-panel">
         <div className="studio-toolbar">
@@ -250,6 +259,7 @@ export function ContentStudio({ account }: { account: Account }) {
           </form>
         </details>
       </section>
+      </>}
       {selected && (!detail ? <p className="panel empty">작업을 불러오는 중…</p>
         : <RunView key={detail.id + ':' + detail.state + ':' + JSON.stringify(detail.plan)} root={root} run={detail}
             working={working} act={(name, body = {}, reportError) => void perform(() => action(detail.id, name, body), '', reportError)} />)}
@@ -328,7 +338,7 @@ export function ContentStudio({ account }: { account: Account }) {
 function Calendar({ runs, select }: { runs:Run[]; select:(id:string)=>void }) {
   const day = new Intl.DateTimeFormat('sv-SE', { dateStyle:'short', timeZone:'Asia/Seoul' });
   const groups = new Map<string,Run[]>();
-  const scheduled = runs.filter(run => run.publish_at || run.published_at);
+  const scheduled = runs.filter(run => run.published_at || (run.publish_at && run.state !== 'CANCELLED'));
   for (const run of scheduled.sort((a,b) => Number(new Date(a.published_at ?? a.publish_at!)) - Number(new Date(b.published_at ?? b.publish_at!)))) {
     const key = day.format(new Date(run.published_at ?? run.publish_at!));
     groups.set(key, [...(groups.get(key) ?? []),run]);
@@ -493,10 +503,11 @@ function nextPrimeSlot(hour: number, minute: number): string {
 
 function MonetizationPromptBuilder({ username, notify }: { username: string; notify: (msg: string) => void }) {
   const [niche, setNiche] = useState<'character_toon' | 'living_item' | 'finance_tip'>(
-    username === 'yagi_bbi' ? 'character_toon' : 'living_item'
+    username === 'yagi_bbi' ? 'character_toon' : username === 'don.zip_kr' ? 'finance_tip' : 'living_item'
   );
   const [naverMode, setNaverMode] = useState<'affiliate' | 'info' | 'sponsored'>('affiliate');
   const [topic, setTopic] = useState('');
+  const [autoPublish, setAutoPublish] = useState(['home.pick_kr', 'don.zip_kr', 'yagi_bbi'].includes(username));
   const [alsoNaver, setAlsoNaver] = useState(true);
 
   const prompt = [
@@ -510,24 +521,28 @@ function MonetizationPromptBuilder({ username, notify }: { username: string; not
     '2. get_korean_trends()를 호출해 오늘 한국에서 관심이 집중된 키워드 중 우리 분야에 자연스럽게 녹일 수 있는 요소가 있는지 확인해 줘.',
     `3. get_writing_guidelines(niche="${niche}", channel="${alsoNaver ? 'both' : 'instagram'}", naver_mode="${naverMode}")를 호출해 2026 알고리즘 최적화 규칙을 정확히 적용해 줘.`,
     '4. 첫 장에서 스크롤을 멈추게 하는 강력한 후킹과 슬라이드별 정보 밀도를 높인 캐러셀 이미지(4~7장, 4:5 비율)를 순서대로 생성해 줘.',
-    `5. 생성이 끝나면 save_studio_image_draft(account="${username}", ...)로 인스타그램 초안함에 저장해 줘. 캡션에는 내가 마지막에 채울 [내 한 줄 코멘트/실사용 평] 자리를 표시해 줘.`,
+    autoPublish
+      ? `5. 완성된 캡션과 이미지로 save_studio_image_draft(account="${username}", auto_publish=true, ...)를 호출해 줘. 빈칸이나 임시 문구는 남기지 말고 피드와 릴스의 실제 등록 상태를 알려 줘.`
+      : `5. save_studio_image_draft(account="${username}", auto_publish=false, ...)로 초안함에만 저장해 줘.`,
     ...(alsoNaver ? ['6. 같은 주제를 검색 유입에 최적화된 네이버 블로그 원고로 확장 작성해서 save_naver_blog_draft(...)로 네이버 블로그 초안함에도 함께 저장해 줘.'] : []),
   ].join('\n');
 
   return <section className="panel studio-panel">
     <div className="studio-toolbar">
       <div><h2>수익화 원클릭 프롬프트 생성기 · @{username}</h2>
-        <p>아래 옵션을 고르고 복사해 ChatGPT Work에 붙여넣으면 트렌드·과거 성과 분석부터 인스타+네이버 초안 저장까지 한 번에 실행합니다.</p></div>
+        <p>ChatGPT Work에 붙여넣어 콘텐츠를 만들고 선택한 방식으로 전송하세요.</p></div>
       <button type="button" className="button primary" onClick={() => {
         void navigator.clipboard.writeText(prompt).then(() => notify('ChatGPT Work 실행 프롬프트를 복사했습니다. Work 채팅창에 그대로 붙여넣으세요.'));
       }}><Copy size={16} /> 프롬프트 원클릭 복사</button>
     </div>
     <div className="studio-form">
-      <label>분야 (3대 핵심 수익 니치)
+      <label className="checkbox span-all"><input type="checkbox" checked={autoPublish}
+        onChange={event => setAutoPublish(event.target.checked)} /> @{username}에 검수 없이 자동 게시 요청</label>
+      <label>콘텐츠 분야
         <select value={niche} onChange={e => setNiche(e.target.value as typeof niche)}>
-          <option value="character_toon">@yagi_bbi 캐릭터 공감툰 (DM 공유·팬덤 폭발형)</option>
+          <option value="character_toon">캐릭터 공감툰</option>
           <option value="living_item">살림·자취 꿀템 (쿠팡/브랜드커넥트 제휴 전환형)</option>
-          <option value="finance_tip">재테크·지원금·직장인 꿀팁 (압도적 저장·검색 유입형)</option>
+          <option value="finance_tip">재테크·지원금·직장인 꿀팁</option>
         </select>
       </label>
       <label>네이버 블로그 동시 생성

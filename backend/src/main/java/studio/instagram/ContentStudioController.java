@@ -95,6 +95,11 @@ class ContentStudioController {
         return Map.of("draftId", drafts.saveSelected(StudioController.requireUser(request), account, body, worker));
     }
 
+    @GetMapping("/link-summary")
+    JsonNode linkSummary(HttpServletRequest request, @PathVariable String account) {
+        return studio.linkSummary(StudioController.requireUser(request), account);
+    }
+
     @GetMapping("/runs")
     List<Map<String,Object>> runs(HttpServletRequest request, @PathVariable String account) {
         return studio.runs(StudioController.requireUser(request), account);

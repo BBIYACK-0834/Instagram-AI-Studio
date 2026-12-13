@@ -44,6 +44,25 @@ class WorkDraftPostgresTest {
             .cookieHandler(new CookieManager()).connectTimeout(Duration.ofSeconds(5)).build();
 
     @Test
+    void recentHistoryKeepsOlderDraftsAndScheduledPosts() throws Exception {
+        String account = Long.toString(System.currentTimeMillis());
+        String root = "/api/accounts/" + account + "/studio";
+        signIn(account);
+        request("GET", root + "/settings", null, 200);
+        db.update("""
+                INSERT INTO studio_runs(id,account_id,owner_id,format,mode,state,brand,evidence,history,created_at)
+                SELECT gen_random_uuid(),account_id,owner_id,'IMAGE','SEMI',
+                       CASE n WHEN 42 THEN 'WORK_DRAFT' WHEN 43 THEN 'QUEUE_PUBLISH' ELSE 'COMPLETE' END,
+                       '{}','[]','[]',now()-n*interval '1 minute'
+                FROM studio_automation CROSS JOIN generate_series(1,43) AS series(n) WHERE account_id=?
+                """, account);
+        var runs = json.readTree(request("GET", root + "/runs", null, 200).body());
+        assertThat(runs.size()).isEqualTo(42);
+        assertThat(runs.get(40).path("state").asText()).isEqualTo("WORK_DRAFT");
+        assertThat(runs.get(41).path("state").asText()).isEqualTo("QUEUE_PUBLISH");
+    }
+
+    @Test
     void mcpSavesAnUnscheduledImageThatOnlyItsOwnerCanPreviewAndSchedule() throws Exception {
         String account = Long.toString(System.currentTimeMillis());
         String root = "/api/accounts/" + account + "/studio";
