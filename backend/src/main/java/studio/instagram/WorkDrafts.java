@@ -159,6 +159,22 @@ class WorkDrafts {
         result.put("style", settings.path("style").asText(""));
         result.put("savedReferences", evidence);
         result.put("recentAndTopPosts", recentPosts);
+        if ("yagi_bbi".equalsIgnoreCase(username)) {
+            // The ten most recent posts include Reels and drafts. Neither advances the series.
+            result.put("seriesPosts", studio.db.query("""
+                    SELECT plan->>'title' AS title, state, published_at
+                      FROM studio_runs
+                     WHERE owner_id=? AND account_id=? AND format <> 'REEL'
+                       AND state NOT IN ('FAILED', 'CANCELLED', 'WORK_DRAFT')
+                       AND plan->>'title' LIKE '%청춘일기%'
+                    """, (rs, row) -> {
+                var post = new java.util.LinkedHashMap<String, Object>();
+                post.put("title", rs.getString("title"));
+                post.put("state", rs.getString("state"));
+                post.put("publishedAt", rs.getObject("published_at", OffsetDateTime.class));
+                return post;
+            }, target.owner(), target.account()));
+        }
         return result;
     }
 

@@ -5,7 +5,10 @@ import { date, formats, states, type Run } from './ContentStudio';
 
 const groups = { attention: '확인 필요', draft: '승인 대기', queue: '예약·진행 중', done: '게시 완료' };
 type Group = keyof typeof groups;
-type Summary = { supported: boolean; clicks: number; links: number; top?: { title: string; clicks: number } };
+type Summary = {
+  supported: boolean; clicks: number; links: number; top?: { title: string; clicks: number };
+  affiliateLinks?: number; affiliateClicks?: number; coupangSearchConfigured?: boolean;
+};
 type Result = { account: Account; runs?: Run[] };
 
 function groupOf(run: Run): Group | undefined {
@@ -177,11 +180,17 @@ export function Operations({ accounts, open, settings, visible }: {
           {summary === undefined ? <p>조회 중…</p> : !summary ? <p>조회 실패 · 새로고침해 주세요.</p>
             : !summary.supported ? <p>링크 허브 미연결</p> : <>
               <p>링크 {summary.links}개 · 누적 클릭 <b>{summary.clicks.toLocaleString('ko-KR')}회</b></p>
+              {summary.affiliateLinks !== undefined && summary.affiliateClicks !== undefined &&
+                <p>제휴 링크 {summary.affiliateLinks}개 · 클릭 {summary.affiliateClicks.toLocaleString('ko-KR')}회</p>}
               {summary.top && <small>최다 클릭 · {summary.top.title} ({summary.top.clicks}회)</small>}
             </>}
         </div>;
       })}
     </div>
-    <p className="operations-note">현재 등록된 링크의 누적 클릭 수입니다. 구매와 수수료는 제휴사 정산 내역에서 확인하세요.</p>
+    {Object.values(summaries).some(s => s?.coupangSearchConfigured !== undefined) &&
+      <p className="operations-note">{Object.values(summaries).some(s => s?.coupangSearchConfigured)
+        ? '쿠팡 상품 검색 키 설정됨 · 실제 검색 권한은 상품 조회 시 확인합니다.'
+        : '쿠팡 상품 검색 키 미설정 · 직접 발급한 파트너스 링크는 사용할 수 있어요.'}</p>}
+    <p className="operations-note">제휴 클릭은 전체 클릭에 포함돼요. 현재 등록된 링크 기준이며 주문과 수수료는 제휴사 정산 내역에서 확인하세요.</p>
   </section>;
 }

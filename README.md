@@ -4,6 +4,24 @@ React·TypeScript, Spring Boot·Java 21, FastAPI, PostgreSQL로 구성한 SNS �
 
 ---
 
+## 쿠팡 파트너스와 계정별 링크 운영
+
+한 명이 여러 Instagram 계정을 관리하는 구성입니다. 현재 예약의 제휴 허용 여부는 각 ChatGPT 작업의 지시문에서 별도로 관리합니다. 서버 키나 계정 목록을 바꿔도 광고가 자동으로 시작되거나 새 예약이 생성되지 않습니다.
+
+### API 승인 전
+
+1. 본인이 직접 발급해 상품을 확인한 파트너스 URL을 **해당 계정에만** `register_profile_link`로 한 번 등록합니다. `is_affiliate=true`를 지정하고 Instagram 프로필에는 `/l/계정명` 주소를 연결합니다. 등록은 즉시 허브에 공개됩니다.
+2. `search_coupang_products(account="home.pick_kr", keyword="정리대")`로 조회합니다. 키가 없으면 `configured=false`이고 기존 허브 제목에 검색어가 모두 포함된 후보만 `registeredCandidates`에 반환됩니다. 실시간 가격, 재고, 수수료 귀속은 검증하지 않습니다.
+3. 예약에서 제휴를 명시적으로 허용했고 주제와 상품이 일치할 때만 기존 URL·상품명과 `is_affiliate=true`를 담은 `link`, `monetization_type="affiliate"`, 첫 줄 수수료 고지, 마지막 `cta` 슬라이드를 `render_and_save_carousel_draft`에 전달합니다. 별도 릴스에도 고지를 유지합니다. 후보가 없거나 불확실하면 링크와 가격을 빼고 일반 콘텐츠로 진행합니다.
+4. 테스트 초안은 반드시 `auto_publish=false`로 지정합니다. 개인용 연결에서 이 옵션을 생략하면 실제 발행 대기열에 들어갈 수 있습니다. 링크 공개와 피드 저장은 별도 작업입니다. 저장 실패 시 허브를 먼저 확인하고 동일한 피드를 중복 전송하지 마세요.
+
+### API 승인 후와 추가 계정
+
+- 운영 서버의 `.env`에만 `COUPANG_ACCESS_KEY`와 `COUPANG_SECRET_KEY`를 설정합니다. 값은 채팅이나 Git에 붙여넣지 않습니다. 키 존재와 실제 권한은 다릅니다. 첫 검색에서 성공 응답과 상품의 `affiliateUrl`을 확인한 후 사용합니다. 검색 오류나 빈 결과일 때 가격이나 URL을 추측하지 않습니다.
+- 이미 Instagram에 연결한 생활 상품 계정을 `STUDIO_PRODUCT_ACCOUNTS=shop.one,shop.two`처럼 추가합니다. 기존 세 계정의 분야는 유지합니다. 추가 계정은 `get_writing_guidelines(niche="living_item", account="shop.one")`처럼 대상도 지정합니다. 새 계정의 GPT 예약과 프로필 허브 주소는 별도로 설정합니다.
+- 변경한 버전을 배포할 때 기존 Compose 설정을 유지하고 `docker compose up -d --build ai backend frontend`로 반영합니다. 이후 환경 변수만 바꿀 때는 `docker compose up -d ai`로 충분합니다. 연결된 클라이언트에 새 선택지가 안 보이면 MCP 도구 목록을 새로 고칩니다.
+- 운영 화면의 제휴 클릭은 전체 클릭에 포함됩니다. 현재 허브 링크의 누적 이동 횟수이며 고유 방문자, 주문, 정산 수수료는 집계하지 않습니다. 허브 파일은 단일 AI 워커용입니다. 여러 워커로 확장하려면 저장소와 잠금을 공유해야 합니다.
+
 ## 처음부터 따라하는 왕초보 실행 가이드 (초등학생도 따라하는 A to Z)
 
 컴퓨터 명령어를 처음 써보는 분도 **위에서 아래로 순서대로 복사·붙여넣기**만 하면 끝까지 실행할 수 있도록 모든 클릭 위치를 적었습니다.

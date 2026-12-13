@@ -20,10 +20,12 @@ from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
 from carousel_renderer import render_carousel_pngs
-from cheongchun_serial import get_next_episode, record_episode_published
+from cheongchun_serial import get_next_episode
 from reel_renderer import render_reel_mp4_for_run
 from content_guardrails import (
+    ACCOUNT_TO_NICHE,
     BBIYAGI_CHARACTER_LOCK,
+    FTC_DISCLOSURE_MARKERS,
     NICHE_GUIDELINES,
     build_bbiyagi_prompt,
     validate_draft_guardrails,
@@ -32,8 +34,10 @@ from link_hub import (
     build_monetization_feedback,
     delete_link,
     list_links,
+    preview_link_cta,
     register_link,
     search_coupang_products,
+    validate_post_link,
 )
 
 MAX_DOWNLOAD = 12 * 1024 * 1024
@@ -313,6 +317,8 @@ async def tools() -> list[types.Tool]:
         inputSchema={
             "type": "object",
             "properties": {
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE),
+                            "description": "추가 상품 계정은 대상 계정명도 지정하세요."},
                 "niche": {
                     "type": "string",
                     "enum": ["character_toon", "living_item", "finance_tip"],
@@ -402,7 +408,7 @@ async def tools() -> list[types.Tool]:
         name="validate_content_guardrails",
         title="3개 계정 가드레일·공정위·말투 사전 검열",
         description=(
-            "작성한 썸네일 제목·캡션·슬라이드 초안이 @yagi_bbi, @home.pick_kr, @don.zip_kr 계정의 가드레일"
+            "작성한 썸네일 제목·캡션·슬라이드 초안이 등록된 계정의 가드레일"
             "(AI 금지 말투·AI 제작 언급 금지, 썸네일 100px 안전여백 글자수, 공정위 첫 줄 표기, 금융/의료 과장 금지, 댓글·링크 CTA)을 "
             "통과하는지 자동 검열(PASS / REWRITE / REJECT)합니다. 초안 저장 전 반드시 호출하세요."
         ),
@@ -411,7 +417,7 @@ async def tools() -> list[types.Tool]:
             "properties": {
                 "account": {
                     "type": "string",
-                    "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"],
+                    "enum": list(ACCOUNT_TO_NICHE),
                     "description": "대상 인스타그램 계정 아이디",
                 },
                 "title": {"type": "string", "minLength": 1, "maxLength": 200, "description": "1장 썸네일 제목"},
@@ -440,7 +446,7 @@ async def tools() -> list[types.Tool]:
         title="매거진 템플릿 자동 렌더링 + 인스타 초안 저장",
         description=(
             "절대 Python/Pillow 도형으로 카드뉴스를 직접 그리지 말고 이 도구를 호출하세요! "
-            "3개 계정(@yagi_bbi, @home.pick_kr, @don.zip_kr) 전용 매거진급 HTML/CSS 템플릿(1080x1350, Noto Sans KR)으로 "
+            "등록된 계정별 매거진급 HTML/CSS 템플릿(1080x1350, Noto Sans KR)으로 "
             "모든 슬라이드를 서버에서 직접 렌더링하고, 바로 Studio 초안함에 저장합니다. "
             "실사 사진이나 삐야기 일러스트는 내장 이미지 생성 도구로 생성한 뒤 photo_1~photo_3로 첨부하고, 각 슬라이드의 photo_slot에 지정하세요."
         ),
@@ -449,7 +455,7 @@ async def tools() -> list[types.Tool]:
             "properties": {
                 "account": {
                     "type": "string",
-                    "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"],
+                    "enum": list(ACCOUNT_TO_NICHE),
                     "description": "대상 인스타그램 계정 아이디",
                 },
                 "monetization_type": {
@@ -562,9 +568,9 @@ async def tools() -> list[types.Tool]:
         _meta={"openai/fileParams": ["photo_1", "photo_2", "photo_3"], "securitySchemes": [{"type": "noauth"}]},
     ), types.Tool(
         name="register_profile_link",
-        title="프로필 링크 허브(/l/계정) 실존 검증 및 자동 등록",
+        title="프로필 링크 허브(/l/계정) 주소 확인 및 자동 등록",
         description=(
-            "실제 상품 링크(쿠팡 등)나 공식 지원금 신청 URL이 살아있는지(HTTP 실존 검증) 확인한 뒤, "
+            "실제 상품 링크(쿠팡 등)나 공식 지원금 신청 URL을 확인한 뒤(쿠팡 제휴 주소는 형식만 확인), "
             "해당 계정의 모바일 프로필 링크 허브(https://bbiyagi-studio.duckdns.org/l/{account}) 최상단에 "
             "번호를 붙여 자동 등록합니다. 반환된 ctaButtonText('프로필 링크 [01번] 바로 보기')를 "
             "render_and_save_carousel_draft 마지막 장 ctaKeyword에 그대로 넣으세요."
@@ -572,7 +578,7 @@ async def tools() -> list[types.Tool]:
         inputSchema={
             "type": "object",
             "properties": {
-                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                 "title": {"type": "string", "minLength": 1, "maxLength": 80, "description": "링크 버튼 제목 (예: 자동 배수 스텐 싱크대 정리대)"},
                 "url": {"type": "string", "minLength": 10, "maxLength": 2048, "description": "https://로 시작하는 실제 공개 URL"},
                 "subtitle": {"type": "string", "maxLength": 120, "description": "선택: 가격대 또는 혜택 한 줄 요약"},
@@ -594,7 +600,7 @@ async def tools() -> list[types.Tool]:
         inputSchema={
             "type": "object",
             "properties": {
-                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
             },
             "required": ["account"],
             "additionalProperties": False,
@@ -609,7 +615,7 @@ async def tools() -> list[types.Tool]:
         inputSchema={
             "type": "object",
             "properties": {
-                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                 "item_code": {"type": "string", "maxLength": 10, "description": "삭제할 링크 번호 (예: '01', '2')"},
                 "item_id": {"type": "string", "maxLength": 32, "description": "선택: list_profile_links에서 받은 item id"},
             },
@@ -623,12 +629,14 @@ async def tools() -> list[types.Tool]:
         name="search_coupang_products",
         title="쿠팡 파트너스 상품 검색 & 제휴 링크 자동 발급",
         description=(
-            "쿠팡 파트너스 공식 Open API로 키워드 상품을 검색해 실제 판매가, 로켓배송 여부, 본인 수익 추적 제휴 링크(affiliateUrl)를 가져옵니다. "
-            "조회한 상품의 affiliateUrl을 바로 register_profile_link로 등록해 자동화하세요."
+            "쿠팡 파트너스 상품을 검색합니다. 대상 account를 지정하면 키 미설정 시 그 계정에 등록된 후보만 별도 반환합니다. "
+            "제휴가 허용된 경우에만 사용하고 후보가 없거나 상품이 다르면 일반 콘텐츠로 진행하세요. "
+            "상품을 선택하면 affiliateUrl 원문을 게시물의 link.url로 사용하세요. 검색이 불가능하면 링크를 만들지 마세요."
         ),
         inputSchema={
             "type": "object",
             "properties": {
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                 "keyword": {"type": "string", "minLength": 1, "maxLength": 80, "description": "검색할 살림·자취 상품 키워드 (예: 자동 배수 싱크대 정리대)"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "조회할 상품 수 (기본값: 5)"},
             },
@@ -643,13 +651,13 @@ async def tools() -> list[types.Tool]:
         title="클릭 성과 분석 & 다음 주 수익화 피드백 조회",
         description=(
             "계정 링크 허브의 누적 클릭 수, 최고 반응 카테고리, 정리(삭제) 대상 저클릭 링크, "
-            "그리고 다음 주 최적 업로드 요일·시간·수익화 전략을 분석해 반환합니다. "
+            "그리고 사전 설정한 참고용 시간과 전략을 반환합니다. 주문 및 수수료는 미연동입니다. "
             "주간 기획을 시작할 때 먼저 호출해 클릭이 잘 터지는 방향으로 자동 최적화하세요."
         ),
         inputSchema={
             "type": "object",
             "properties": {
-                "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
             },
             "required": ["account"],
             "additionalProperties": False,
@@ -704,7 +712,7 @@ HELP_MARKDOWN = """### 삐야기 SNS 수익화 Studio MCP 기능 안내 (`@도�
 | **캐릭터 고정** | `get_bbiyagi_character_prompt` | `@yagi_bbi` 병아리 외형 100% 고정 + 6종 의상 프리셋 프롬프트 자동 조립 | `"삐야기 카페 알바 의상 프롬프트 뽑아줘"` |
 | **사전 검열** | `validate_content_guardrails` | 초안 저장 전 AI 말투·공정위 첫 줄·과장 표현·글자수·CTA 자동 검열(`PASS/REWRITE/REJECT`) | `"방금 쓴 초안 가드레일 검수해 줘"` |
 | **매거진 렌더** | `render_and_save_carousel_draft` | 공식 HTML/CSS 매거진 템플릿 렌더링 + `link` 전달 시 **링크 허브 동시 등록·번호 자동 삽입** + 초안 저장 | `"실사 사진 2장과 링크 넘겨서 살림집 8장 한 번에 저장해 줘"` |
-| **링크 허브 등록** | `register_profile_link` | 실제 상품/지원금 URL 실존 검증(`200 OK`) 후 `/l/{계정}` 최상단에 번호 자동 등록 + CTA 문구 반환 | `"이 URL을 @don.zip_kr 프로필 링크 허브에 등록해 줘"` |
+| **링크 허브 등록** | `register_profile_link` | 실제 상품/지원금 URL 주소 확인(쿠팡 제휴 주소는 형식만 확인) 후 `/l/{계정}` 최상단에 번호 자동 등록 + CTA 문구 반환 | `"이 URL을 @don.zip_kr 프로필 링크 허브에 등록해 줘"` |
 | **링크 내리기** | `delete_profile_link` | 품절·만료된 링크를 번호(`01` 등)로 `/l/{계정}`에서 즉시 삭제 | `"@home.pick_kr 01번 링크 내려줘"` |
 | **링크 클릭 조회** | `list_profile_links` | `/l/{계정}`에 등록된 번호별 링크 목록과 실제 누적 클릭 수 조회 | `"@home.pick_kr 링크 클릭 수 보여줘"` |
 | **쿠팡 API 검색** | `search_coupang_products` | 쿠팡 파트너스 공식 API로 실제 상품·가격·수익 제휴 링크 자동 검색 및 발급 | `"쿠팡에서 자동 배수 싱크대 정리대 검색해 줘"` |
@@ -770,8 +778,10 @@ async def get_prompt(name: str, arguments: dict[str, str] | None = None) -> type
         "살림집_기획": (
             "@home.pick_kr 살림집 꿀템 가드레일 기획",
             "먼저 get_writing_guidelines(niche='living_item', channel='instagram')와 get_account_growth_brief(account='home.pick_kr')를 호출해. "
-            "1~5만 원대 문제 해결 꿀템을 선정하고(쿠팡 API가 설정되어 있으면 search_coupang_products 사용), 실제 링크를 register_profile_link(account='home.pick_kr')로 검증·등록해 번호를 받아. "
-            "실사 사진 2장은 내장 이미지 생성 도구로 생성한 뒤, 마지막 장 CTA에 반환된 ctaButtonText를 넣어 render_and_save_carousel_draft로 저장해 줘.",
+            "제휴 요청이 있을 때만 search_coupang_products의 affiliateUrl 또는 사용자가 직접 제공한 파트너스 링크를 사용해. "
+            "상품이 맞는지 확인되지 않으면 제휴 링크와 가격을 생략해. 제휴 게시물은 캡션 첫 줄에 쿠팡 파트너스 활동과 수수료 제공을 밝혀. "
+            "실사 사진 2장과 마지막 장 CTA를 준비하고 render_and_save_carousel_draft에 제휴 시에만 monetization_type='affiliate'와 link 객체를 전달해. "
+            "기획용이므로 auto_publish=false로 저장해.",
         ),
         "머니집_기획": (
             "@don.zip_kr 머니집 지원금·절약 가드레일 기획",
@@ -859,6 +869,7 @@ def _strip_ai_disclosure_lines(caption: str) -> str:
     kept = [
         line for line in caption.splitlines()
         if not any(marker in line for marker in _AI_DISCLOSURE_MARKERS)
+        or any(marker in line for marker in FTC_DISCLOSURE_MARKERS)
     ]
     cleaned = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
     return cleaned or caption.strip()
@@ -888,6 +899,13 @@ def save_companion_reel_draft(
         else feed_caption
     )
     label_title = f"[릴스] {base_title.strip()}" if base_title and base_title.strip() else "[릴스] 자동 변환 릴스"
+    # Preserve disclosure when using a shorter Reel caption.
+    disclosure = feed_caption.strip().partition("\n")[0]
+    if (any(marker in disclosure for marker in FTC_DISCLOSURE_MARKERS)
+            and not clean_reel_caption.startswith(disclosure)):
+        clean_reel_caption = disclosure + "\n" + clean_reel_caption
+        if len(clean_reel_caption) > 2200:
+            clean_reel_caption = feed_caption
     saved_reel = studio("/reel", {
         **auth,
         "draftId": str(reel_id),
@@ -937,8 +955,6 @@ def save_image(arguments: dict, personal: bool) -> dict:
         "status": saved.get("status", "UNKNOWN"),
         "publishAt": saved.get("publishAt"),
     }
-    if (account or "yagi_bbi").lower() == "yagi_bbi":
-        record_episode_published(title, clean_caption)
     also_reel = bool(arguments.get("also_save_reel", personal))
     if also_reel and personal:
         try:
@@ -968,24 +984,10 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     slides = [dict(s) for s in arguments["slides"]]
     registered_link = None
     link_arg = arguments.get("link")
-    if link_arg:
-        if not personal:
-            raise TransferError("링크 동시 등록은 개인용 토큰 URL이 연결된 경우에만 사용할 수 있습니다.")
-        try:
-            registered_link = register_link(
-                account=account,
-                title=link_arg["title"],
-                url=link_arg["url"],
-                subtitle=link_arg.get("subtitle", ""),
-                badge=link_arg.get("badge", ""),
-                is_affiliate=bool(link_arg.get("is_affiliate", arguments.get("monetization_type") == "affiliate")),
-                category=link_arg.get("category", ""),
-                review=link_arg.get("review", ""),
-            )
-        except ValueError as exc:
-            raise TransferError(f"[링크 등록 실패] {exc}") from None
-        if slides and slides[-1].get("type") in ("cta", "toon_cta"):
-            slides[-1]["ctaKeyword"] = registered_link["ctaButtonText"]
+    try:
+        validate_post_link(account, link_arg, arguments.get("monetization_type", "organic"), clean_caption)
+    except ValueError as exc:
+        raise TransferError(str(exc)) from None
 
     slide_texts = [
         " ".join(
@@ -1031,8 +1033,29 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
         item = arguments.get(slot)
         if item:
             photo_bytes[slot] = as_jpeg(download(_extract_file_url(item)))
+    if link_arg and not personal:
+        raise TransferError("링크 동시 등록은 개인용 연결이 필요합니다.")
+    try:
+        expected_code = preview_link_cta(account, link_arg, slides)
+    except ValueError as exc:
+        raise TransferError(str(exc)) from None
     pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
+    if link_arg:
+        try:
+            registered_link = register_link(
+                account=account,
+                title=link_arg["title"],
+                url=link_arg["url"],
+                subtitle=link_arg.get("subtitle", ""),
+                badge=link_arg.get("badge", ""),
+                is_affiliate=bool(link_arg.get("is_affiliate", arguments.get("monetization_type") == "affiliate")),
+                category=link_arg.get("category", ""),
+                review=link_arg.get("review", ""),
+                expected_code=expected_code,
+            )
+        except ValueError as exc:
+            raise TransferError(f"[링크 등록 실패] {exc}") from None
     title = arguments.get("title", "")
     auto_pub = bool(arguments.get("auto_publish", personal)) and personal
     feed_delay = max(0, int(arguments.get("publish_delay_minutes", 0)))
@@ -1110,8 +1133,14 @@ NAVER_MODES = {
 }
 
 
-def build_guidelines(niche: str, channel: str, naver_mode: str) -> dict:
+def build_guidelines(niche: str, channel: str, naver_mode: str, account: str = "") -> dict:
     info = NICHE_GUIDELINES[niche]
+    if account:
+        handle = account.strip().lstrip("@").lower()
+        if ACCOUNT_TO_NICHE.get(handle) != niche:
+            raise TransferError("대상 계정과 콘텐츠 분야가 일치하지 않습니다.")
+        if info["account"] != f"@{handle}":
+            info = {**info, "account": f"@{handle}", "name": f"@{handle} 생활 상품 가이드"}
     result = {
         "niche": niche,
         "account": info.get("account", ""),
@@ -1206,6 +1235,7 @@ async def call_tool(name: str, arguments: dict):
                 arguments["niche"],
                 arguments.get("channel", "both"),
                 arguments.get("naver_mode", "info"),
+                arguments.get("account", ""),
             )
             return types.CallToolResult(structuredContent=guide, content=[
                 types.TextContent(type="text", text=f"{guide['name']} 최적화 작성 가이드라인입니다. 이 기준에 맞춰 작성한 뒤 validate_content_guardrails로 검수하세요.")
@@ -1333,35 +1363,39 @@ async def call_tool(name: str, arguments: dict):
                 )
             ])
         if name == "search_coupang_products":
+            if arguments.get("account") and not personal:
+                raise TransferError("계정별 제휴 후보 조회에는 개인용 연결이 필요합니다.")
             try:
                 res = await anyio.to_thread.run_sync(
                     search_coupang_products,
                     arguments["keyword"],
                     int(arguments.get("limit", 5)),
+                    arguments.get("account", ""),
                 )
             except ValueError as exc:
                 raise TransferError(str(exc)) from None
-            if not res.get("configured"):
+            if res.get("configured") and not res.get("products"):
+                res["message"] = "사용 가능한 상품이 없습니다. 링크나 가격을 생성하지 마세요."
+            if not res.get("products"):
                 return types.CallToolResult(structuredContent=res, content=[
                     types.TextContent(type="text", text=res["message"])
                 ])
             return types.CallToolResult(structuredContent=res, content=[
                 types.TextContent(
                     type="text",
-                    text=f"쿠팡 파트너스 '{res['keyword']}' 검색 결과 {res['count']}건을 불러왔습니다. 선택한 상품의 affiliateUrl을 register_profile_link로 등록하세요.",
+                    text=f"쿠팡 파트너스 '{res['keyword']}' 검색 결과 {res['count']}건을 불러왔습니다. 선택한 상품의 affiliateUrl 원문을 link.url에 넣고 affiliate 유형과 캡션 첫 줄의 수수료 고지를 확인하세요.",
                 )
             ])
         if name == "get_next_cheongchun_episode":
-            recent_posts = []
-            if personal:
-                try:
-                    brief = await anyio.to_thread.run_sync(
-                        studio, "/growth-brief", {"code": "", "personal": True, "account": "yagi_bbi"}
-                    )
-                    recent_posts = brief.get("recentAndTopPosts") or []
-                except TransferError:
-                    recent_posts = []
-            ep = await anyio.to_thread.run_sync(get_next_episode, recent_posts)
+            if not personal:
+                raise TransferError("회차 조회에는 개인용 연결이 필요합니다.")
+            brief = await anyio.to_thread.run_sync(
+                studio, "/growth-brief", {"code": "", "personal": True, "account": "yagi_bbi"}
+            )
+            try:
+                ep = get_next_episode(brief.get("seriesPosts", brief.get("recentAndTopPosts")) or [])
+            except ValueError as exc:
+                raise TransferError(str(exc)) from None
             return types.CallToolResult(structuredContent=ep, content=[
                 types.TextContent(
                     type="text",
@@ -1383,6 +1417,7 @@ async def call_tool(name: str, arguments: dict):
                     text=(
                         f"{fb['account']} 수익화 피드백: 등록 링크 {fb['totalLinks']}개 / 누적 클릭 {fb['totalClicks']}회"
                         + (f" / 1위 카테고리 '{fb['topCategory']}'" if fb["topCategory"] else "")
+                        + f"\n{fb['measurementNote']}"
                         + f"\n권장 리듬: {fb['recommendedCadence']}"
                     ),
                 )

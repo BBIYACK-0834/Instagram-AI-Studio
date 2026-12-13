@@ -1,6 +1,7 @@
 """Account guardrails, Bbiyagi character lock, and draft validation for Studio MCP."""
 from __future__ import annotations
 
+import os
 import re
 
 BBIYAGI_CHARACTER_LOCK = {
@@ -46,6 +47,23 @@ ACCOUNT_TO_NICHE = {
     "home.pick_kr": "living_item",
     "don.zip_kr": "finance_tip",
 }
+
+def product_accounts(raw: str) -> set[str]:
+    accounts = set()
+    for entry in raw.split(","):
+        if not entry.strip():
+            continue
+        handle = entry.strip().removeprefix("@").lower()
+        if (not re.fullmatch(r"[a-z0-9_][a-z0-9_.]{0,29}", handle)
+                or ".." in handle or handle.endswith(".")):
+            raise ValueError("STUDIO_PRODUCT_ACCOUNTS에 올바른 Instagram 계정명을 입력하세요.")
+        accounts.add(handle)
+    return accounts
+
+
+for handle in sorted(product_accounts(os.getenv("STUDIO_PRODUCT_ACCOUNTS", ""))):
+    ACCOUNT_TO_NICHE.setdefault(handle, "living_item")
+
 
 BANNED_AI_PHRASES = (
     "완벽한 해결책",
@@ -328,7 +346,7 @@ def validate_draft_guardrails(
         violations.append({
             "gate": "account_identity",
             "severity": "error",
-            "message": f"지원하지 않는 계정입니다: {account} (허용: yagi_bbi, home.pick_kr, don.zip_kr)",
+            "message": f"지원하지 않는 계정입니다: {account}",
         })
 
     slides = slides or []
@@ -360,7 +378,7 @@ def validate_draft_guardrails(
         suggestions.append("보고서체 대신 자연스러운 한국인 해요체('진작 바꿀걸 그랬어요', '은근히 귀찮잖아요')로 교체하세요.")
 
     # Gate 2b: Informal tone (반말) check on living & finance accounts
-    if norm_account in ("home.pick_kr", "don.zip_kr"):
+    if niche in ("living_item", "finance_tip"):
         found_informal = [p for p in BANNED_INFORMAL_ENDINGS if p in full_text]
         if found_informal:
             violations.append({
@@ -421,7 +439,7 @@ def validate_draft_guardrails(
                 "message": "@yagi_bbi 마지막 컷/캡션에 댓글을 유도하는 질문('1 vs 2' 선택형 질문 등)이 없습니다.",
             })
             suggestions.append("마지막 컷에 가볍게 고를 수 있는 '1 vs 2 선택형 댓글 질문'을 추가하세요.")
-    elif norm_account in ("home.pick_kr", "don.zip_kr"):
+    elif niche in ("living_item", "finance_tip"):
         if not any(k in full_text for k in ("프로필", "링크", "댓글", "DM", "저장")):
             violations.append({
                 "gate": "conversion_cta",
@@ -429,15 +447,15 @@ def validate_draft_guardrails(
                 "message": f"@{norm_account} 게시물에 저장 또는 프로필 링크 이동 CTA가 누락되었습니다.",
             })
             suggestions.append("마지막 장과 캡션에 '프로필 링크에서 바로 확인하세요' + 저장 유도를 넣으세요.")
-        if norm_account == "home.pick_kr":
+        if niche == "living_item":
             if not any(k in full_text for k in ("단점", "아쉬", "주의", "체크", "비추천", "확인")):
                 violations.append({
                     "gate": "honest_trust",
                     "severity": "warning",
-                    "message": "@home.pick_kr 초안에 '솔직한 단점·구매 전 체크사항'이 없습니다. 1만~2만 계정은 단점 선공개가 구매전환율을 크게 높입니다.",
+                    "message": f"@{norm_account} 초안에 '솔직한 단점·구매 전 체크사항'이 없습니다. 1만~2만 계정은 단점 선공개가 구매전환율을 크게 높입니다.",
                 })
                 suggestions.append("7장(요약)에 '이런 분은 비추천해요' 또는 '구매 전 꼭 확인할 치수/주의사항' 1줄을 추가하세요.")
-        if norm_account == "don.zip_kr":
+        if niche == "finance_tip":
             if not re.search(r"\d+", title):
                 violations.append({
                     "gate": "finance_hook",

@@ -8,6 +8,7 @@ import html as html_lib
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import threading
@@ -15,6 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
+
+from content_guardrails import ACCOUNT_TO_NICHE
 
 _STORE_LOCK = threading.Lock()
 
@@ -72,6 +75,18 @@ ACCOUNT_HUB_META = {
     },
 }
 
+for handle, niche in ACCOUNT_TO_NICHE.items():
+    if niche == "living_item" and handle not in ACCOUNT_HUB_META:
+        ACCOUNT_HUB_META[handle] = {
+            **ACCOUNT_HUB_META["home.pick_kr"],
+            "handle": f"@{handle}",
+            "title": handle,
+            "monogram": handle[0].upper(),
+            "bio": "게시물에서 소개한 상품과 관련 링크를 확인하세요.",
+            "notice": "제휴로 표시된 링크를 통해 구매하면 일정액의 수수료를 제공받습니다.",
+        }
+
+
 # Public Korean e-commerce & gov domains that sometimes return 403/405 to automated HEAD requests while valid.
 BOT_GUARDED_DOMAINS = (
     "coupang.com",
@@ -104,8 +119,8 @@ def _load_store() -> dict:
         return {"accounts": {}}
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"accounts": {}}
+    except (OSError, ValueError) as exc:
+        raise ValueError("링크 저장소를 읽을 수 없어 기존 데이터를 보존했습니다.") from exc
 
 
 def _save_store(data: dict) -> None:
@@ -119,7 +134,7 @@ def _save_store(data: dict) -> None:
 def normalize_account(account: str) -> str:
     norm = account.lstrip("@").strip().lower()
     if norm not in ACCOUNT_HUB_META:
-        raise ValueError(f"지원하지 않는 계정입니다: {account} (허용: home.pick_kr, don.zip_kr, yagi_bbi)")
+        raise ValueError(f"지원하지 않는 계정입니다: {account}")
     return norm
 
 
@@ -152,9 +167,46 @@ def _assert_public_https_url(url: str) -> str:
     return url.strip()
 
 
+def is_coupang_partner_url(url: str) -> bool:
+    # Accept short and redirect URLs from Partners, never browse them to test tracking.
+    parsed = urlsplit(url)
+    return (parsed.scheme == "https" and parsed.netloc.lower() == "link.coupang.com"
+            and not re.search(r"[\s\\\x00-\x1f]", url)
+            and bool(re.fullmatch(r"/(?:a|re)/[A-Za-z0-9_-]+/?", parsed.path)))
+
+
+def coupang_configured() -> bool:
+    return all(os.getenv(key, "").strip() for key in ("COUPANG_ACCESS_KEY", "COUPANG_SECRET_KEY"))
+
+
+def validate_post_link(account: str, link: dict | None, monetization_type: str, caption: str) -> None:
+    if not link:
+        return
+    if not isinstance(link, dict) or not link.get("title") or not link.get("url"):
+        raise ValueError("링크에는 상품명과 원본 URL이 필요합니다.")
+    affiliate = monetization_type == "affiliate"
+    if link.get("is_affiliate", affiliate) is not affiliate:
+        raise ValueError("link.is_affiliate와 monetization_type을 일치시켜 주세요.")
+    url = str(link["url"]).strip()
+    if is_coupang_partner_url(url):
+        if not affiliate:
+            raise ValueError("쿠팡 파트너스 링크에는 monetization_type='affiliate'가 필요합니다.")
+        line = caption.strip().partition("\n")[0].replace(" ", "")
+        if "쿠팡파트너스" not in line or "수수료" not in line or "제공받" not in line:
+            raise ValueError("캡션 첫 줄에 쿠팡 파트너스 활동과 수수료 제공 사실을 적어 주세요.")
+        if not coupang_configured() and not any(
+            it.get("isAffiliate") and it.get("url") == url for it in list_links(account)["items"]
+        ):
+            raise ValueError("API 키가 없으면 이 계정의 허브에 미리 등록한 파트너스 링크만 사용할 수 있습니다.")
+
+
 def verify_live_url(url: str) -> dict:
     clean_url = _assert_public_https_url(url)
     host = (urlsplit(clean_url).hostname or "").lower()
+    if host.rstrip(".") == "link.coupang.com":
+        if not is_coupang_partner_url(clean_url):
+            raise ValueError("쿠팡 파트너스에서 발급한 원본 URL을 확인해 주세요.")
+        return {"reachable": None, "httpStatus": None, "note": "partner_url_format_only"}
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -167,7 +219,7 @@ def verify_live_url(url: str) -> dict:
                     return {"reachable": True, "httpStatus": resp.status, "finalUrl": resp.geturl()}
         except HTTPError as exc:
             if exc.code in (403, 405, 429) and any(host == d or host.endswith("." + d) for d in BOT_GUARDED_DOMAINS):
-                return {"reachable": True, "httpStatus": exc.code, "finalUrl": clean_url, "note": "bot_guarded_known_domain"}
+                return {"reachable": None, "httpStatus": exc.code, "note": "bot_guarded_known_domain"}
             if method == "HEAD" and exc.code in (403, 405):
                 continue
             raise ValueError(f"링크 접속 확인 실패 (HTTP {exc.code}): 실제 존재하는 페이지 URL인지 확인해 주세요.") from None
@@ -176,6 +228,27 @@ def verify_live_url(url: str) -> dict:
                 continue
             raise ValueError("링크 서버에 연결할 수 없습니다. 실제 접속 가능한 URL인지 확인해 주세요.") from None
     raise ValueError("링크 유효성을 확인할 수 없습니다.")
+
+
+def _candidate_code(store: dict, account: str, url: str) -> str:
+    items = store.get("accounts", {}).get(account, [])
+    for item in items:
+        if item["url"] == url:
+            return item["code"]
+    highest = max([store.get("lastNumber", {}).get(account, 0)] + [it["number"] for it in items])
+    return f"{highest + 1:02d}"
+
+
+def preview_link_cta(account: str, link: dict | None, slides: list[dict]) -> str:
+    """Render without writing. The subsequent locked registration checks the code again."""
+    if not link:
+        return ""
+    norm = normalize_account(account)
+    with _STORE_LOCK:
+        code = _candidate_code(_load_store(), norm, link["url"].strip())
+    if slides and slides[-1].get("type") in ("cta", "toon_cta"):
+        slides[-1]["ctaKeyword"] = f"프로필 링크 [{code}번] 바로 보기"
+    return code
 
 
 def register_link(
@@ -187,11 +260,16 @@ def register_link(
     is_affiliate: bool = False,
     category: str = "",
     review: str = "",
+    *, expected_code: str = "",
 ) -> dict:
     norm = normalize_account(account)
     clean_url = url.strip()
+    host = (urlsplit(clean_url).hostname or "").lower().rstrip(".")
+    if host == "link.coupang.com":
+        is_affiliate = True
     if is_affiliate:
-        host = (urlsplit(clean_url).hostname or "").lower()
+        if (host == "coupang.com" or host.endswith(".coupang.com")) and not is_coupang_partner_url(clean_url):
+            raise ValueError("일반 쿠팡 상품 주소 대신 쿠팡 파트너스 발급 URL을 사용하세요.")
         if any(host == s or host.endswith("." + s) for s in BLOCKED_AFFILIATE_SHORTENERS):
             raise ValueError(
                 f"제휴 링크에는 외부 단축 URL({host})을 사용할 수 없습니다. "
@@ -206,6 +284,10 @@ def register_link(
         store = _load_store()
         accounts = store.setdefault("accounts", {})
         items: list[dict] = accounts.setdefault(norm, [])
+
+        code = _candidate_code(store, norm, clean_url)
+        if expected_code and code != expected_code:
+            raise ValueError("렌더링 중 링크 번호가 바뀌었습니다. 게시하지 않았으니 다시 렌더링하세요.")
 
         # Deduplicate by URL: if same URL already exists, update metadata and bump to top.
         existing = next((it for it in items if it.get("url") == clean_url), None)
@@ -223,7 +305,8 @@ def register_link(
             items.insert(0, existing)
             target = existing
         else:
-            next_num = max((int(it.get("number", 0)) for it in items), default=0) + 1
+            next_num = int(code)
+            store.setdefault("lastNumber", {})[norm] = next_num
             target = {
                 "id": uuid4().hex[:10],
                 "number": next_num,
@@ -255,6 +338,7 @@ def register_link(
         "url": target["url"],
         "hubUrl": hub,
         "ctaButtonText": f"프로필 링크 [{code}번] 바로 보기",
+        "isAffiliate": target["isAffiliate"],
         "verification": verification,
     }
 
@@ -301,6 +385,8 @@ def delete_link(account: str, item_code: str = "", item_id: str = "") -> dict:
                 break
         if not removed:
             raise ValueError(f"@{norm} 링크 허브에서 해당 링크({item_code or item_id})를 찾지 못했습니다.")
+        last = store.setdefault("lastNumber", {})
+        last[norm] = max(last.get(norm, 0), removed["number"])
         _save_store(store)
     return {
         "account": f"@{norm}",
@@ -341,6 +427,8 @@ def render_hub_html(account: str) -> str:
             clicks = int(item.get("clicks", 0))
             cat = (item.get("category") or "").strip()
             badge_parts = []
+            if item.get("isAffiliate"):
+                badge_parts.append("<span class='pill-tag'>제휴 · 구매 시 수수료를 제공받습니다</span>")
             if is_first:
                 badge_parts.append("<span class='pill-new'>NEW</span>")
             if clicks >= hot_threshold:
@@ -737,7 +825,7 @@ def render_hub_html(account: str) -> str:
 
 def render_hub_index_html() -> str:
     cards = ""
-    for key in ("home.pick_kr", "don.zip_kr", "yagi_bbi"):
+    for key in ACCOUNT_HUB_META:
         m = ACCOUNT_HUB_META[key]
         cards += (
             f"<a class='card' href='/l/{key}'>"
@@ -776,21 +864,41 @@ def render_hub_index_html() -> str:
 </html>"""
 
 
-def search_coupang_products(keyword: str, limit: int = 5) -> dict:
+def _registered_candidates(account: str, keyword: str, limit: int) -> list[dict]:
+    # Only return existing, account-specific links. No live prices or stock implied.
+    tokens = keyword.lower().split()
+    matches = []
+    for item in list_links(account)["items"]:
+        title = item["title"]
+        if (item.get("isAffiliate") and is_coupang_partner_url(item["url"])
+                and all(token in title.lower() for token in tokens)):
+            matches.append({"title": title, "itemCode": item["code"], "url": item["url"],
+                            "source": "profile_hub", "priceVerified": False, "stockVerified": False})
+    return matches[:limit]
+
+
+def search_coupang_products(keyword: str, limit: int = 5, account: str = "") -> dict:
+    if not keyword.strip():
+        raise ValueError("쿠팡 상품 검색어를 입력하세요.")
+    limit = max(1, min(int(limit), 10))
+    if account:
+        account = normalize_account(account)
     access_key = os.getenv("COUPANG_ACCESS_KEY", "").strip()
     secret_key = os.getenv("COUPANG_SECRET_KEY", "").strip()
     if not access_key or not secret_key:
+        candidates = _registered_candidates(account, keyword, limit) if account else []
         return {
-            "configured": False,
-            "message": (
-                "COUPANG_ACCESS_KEY / COUPANG_SECRET_KEY가 아직 서버 .env에 설정되지 않았습니다. "
-                "쿠팡 파트너스 API 키 발급 전에는 사용자가 제공한 상품 링크나 공개 URL을 "
-                "register_profile_link 도구로 직접 등록해 주세요."
-            ),
-            "products": [],
+            "configured": False, "keyword": keyword.strip(), "count": 0, "products": [],
+            "registeredCandidates": candidates,
+            "message": ("쿠팡 API 키 미설정. " + (
+                f"해당 계정에 등록된 후보가 {len(candidates)}개 있습니다. 제휴가 허용되고 상품이 일치할 때만 기존 번호와 URL을 사용하세요. 가격과 재고는 미확인입니다."
+                if candidates else
+                "사용 가능한 후보가 없습니다. URL과 가격을 만들지 말고 일반 콘텐츠로 진행하세요."
+                if account else
+                "등록된 후보만 찾으려면 대상 account를 함께 지정하세요. 링크를 임의로 만들지 마세요."
+            )),
         }
 
-    limit = max(1, min(int(limit), 10))
     path = "/v2/providers/affiliate_open_api/apis/openapi/v1/products/search"
     query = urlencode({"keyword": keyword.strip(), "limit": limit}, quote_via=quote)
     signed_date = datetime.now(timezone.utc).strftime("%y%m%dT%H%M%SZ")
@@ -806,13 +914,26 @@ def search_coupang_products(keyword: str, limit: int = 5) -> dict:
     except (HTTPError, URLError, TimeoutError, ValueError) as exc:
         raise ValueError(f"쿠팡 파트너스 API 조회에 실패했습니다: {exc}") from None
 
-    raw_products = (payload.get("data") or {}).get("productData") or []
+    if not isinstance(payload, dict) or str(payload.get("rCode")) != "0":
+        raise ValueError("쿠팡 파트너스 API가 검색을 거절했습니다. 키와 권한, 호출 한도를 확인하세요.")
+    data = payload.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("productData"), list):
+        raise ValueError("쿠팡 파트너스 검색 결과 형식을 확인할 수 없습니다.")
+    raw_products = data["productData"]
     products = []
     for p in raw_products[:limit]:
+        if not isinstance(p, dict):
+            continue
+        product_id = str(p.get("productId") or "")
+        name, price, link = p.get("productName"), p.get("productPrice"), p.get("productUrl")
+        if (not product_id.isdigit() or not isinstance(name, str) or not name.strip()
+                or type(price) is not int or price <= 0 or not isinstance(link, str)
+                or not is_coupang_partner_url(link)):
+            continue
         products.append({
-            "productId": str(p.get("productId", "")),
-            "productName": str(p.get("productName", ""))[:160],
-            "productPrice": p.get("productPrice"),
+            "productId": product_id,
+            "productName": name.strip()[:160],
+            "productPrice": price,
             "isRocket": bool(p.get("isRocket", False)),
             "isFreeShipping": bool(p.get("isFreeShipping", False)),
             "productImage": str(p.get("productImage", "")),
@@ -822,6 +943,7 @@ def search_coupang_products(keyword: str, limit: int = 5) -> dict:
         "configured": True,
         "keyword": keyword.strip(),
         "count": len(products),
+        "excludedCount": len(raw_products[:limit]) - len(products),
         "products": products,
     }
 
@@ -840,7 +962,7 @@ def build_monetization_feedback(account: str) -> dict:
             "category": it.get("category", ""),
             "clicks": int(it.get("clicks", 0)),
         }
-        for it in sorted_by_clicks[:3]
+        for it in sorted_by_clicks[:3] if int(it.get("clicks", 0)) > 0
     ]
     low_links = [
         {"code": it["code"], "title": it["title"], "clicks": int(it.get("clicks", 0))}
@@ -852,22 +974,22 @@ def build_monetization_feedback(account: str) -> dict:
     for it in items:
         cat = (it.get("category") or "미분류").strip()
         cat_clicks[cat] = cat_clicks.get(cat, 0) + int(it.get("clicks", 0))
-    top_category = max(cat_clicks.items(), key=lambda kv: kv[1])[0] if cat_clicks else ""
+    top_category = max(cat_clicks.items(), key=lambda kv: kv[1])[0] if total_clicks else ""
 
     playbooks = {
         "home.pick_kr": {
             "cadence": "주 5회 (월·수·금 카드뉴스 8장 / 화·목 같은 아이템 15초 릴스 리퍼포징)",
             "bestTimesKst": ["12:15", "20:30", "22:00"],
-            "revenueFocus": "쿠팡 24시간 쿠키 룰 극대화 — 5천~3만 원대 대중적 주방·수납·청소 꿀템으로 대량 클릭 확보 후 누적 15만 원 달성 → API 자동화 & 공구(10~30%) 진입",
+            "revenueFocus": "상품별 링크 클릭과 제휴사 정산 내역을 따로 확인하고 주제별 성과를 비교하세요.",
             "actionTips": [
                 "상위 클릭 카테고리와 유사한 문제 해결템을 다음 주에 2편 이상 집중 배치하세요.",
-                "클릭 2회 이하 링크는 1주 뒤 delete_profile_link로 정리해 최상단 집중도를 유지하세요.",
+                "기존 게시물에서 참조하는 번호는 유지하고 품절과 판매 종료 여부를 확인하세요.",
             ],
         },
         "don.zip_kr": {
             "cadence": "주 4~5회 (월·수·금 지원금·환급금 숫자 커버 7장 / 화·토 고정비 절약 비교)",
             "bestTimesKst": ["08:10", "12:20", "21:30"],
-            "revenueFocus": "마감일·금액 숫자로 저장률 폭발 → 공식 신청처 링크 허브 유입 → 팔로워 3천+ 시점 핀테크/카드 CPA 및 노션 가계부 PDF 판매",
+            "revenueFocus": "지원금은 공식 신청처를 우선하고 저장 수와 링크 이동을 함께 확인하세요.",
             "actionTips": [
                 "조회·클릭이 높은 지원금 주제는 '신청 마감 D-7 리마인드' 릴스로 1회 재활용하세요.",
                 "매주 최소 1편은 '월 고정비 절약(통신비·구독·카드)' 주제로 제휴 확장성을 확보하세요.",
@@ -876,7 +998,7 @@ def build_monetization_feedback(account: str) -> dict:
         "yagi_bbi": {
             "cadence": "주 4~5회 (1단계: 단발성 4~6컷 공감·소비 숏툰 3편 + 같은 컷 15초 릴스툰 1~2편)",
             "bestTimesKst": ["18:20", "21:00", "22:30"],
-            "revenueFocus": "팔로워 3,000~5,000명까지 DM 공유 폭발형 숏툰 집중 → 돌파 즉시 《청춘일기》 EP.01 고정 게시물 론칭 → 네이티브 브랜드 PPL 툰(건당 50~200만 원+)",
+            "revenueFocus": "회차별 공유와 댓글을 비교해 다음 에피소드의 소재를 선정하세요.",
             "actionTips": [
                 "마지막 컷 '1 vs 2 선택형 댓글 질문'의 댓글 수가 5개 이상 터진 주제를 시리즈화하세요.",
                 "월 1~2회는 알바·자취 실생활 해결템을 자연스럽게 녹여 프로필 링크 전환 테스트를 진행하세요.",
@@ -884,15 +1006,22 @@ def build_monetization_feedback(account: str) -> dict:
         },
     }
 
-    pb = playbooks[norm]
+    pb = playbooks.get(norm, playbooks["home.pick_kr"])
     return {
         "account": f"@{norm}",
         "hubUrl": listing["hubUrl"],
         "totalLinks": len(items),
         "totalClicks": total_clicks,
+        "affiliateClicks": sum(int(it.get("clicks", 0)) for it in items if it.get("isAffiliate")),
+        "coupangSearchConfigured": coupang_configured(),
+        "affiliateLinks": sum(1 for it in items if it.get("isAffiliate")),
+        "orders": None,
+        "commissionKrw": None,
+        "measurementNote": "현재 등록된 링크의 누적 이동 횟수입니다. 주문과 수수료는 미연동이며 추천 시간과 전략은 사전 설정값입니다.",
         "topCategory": top_category,
         "topPerformingLinks": top_links,
         "cleanupCandidates": low_links,
+        "strategySource": "preset",
         "recommendedCadence": pb["cadence"],
         "bestPostingTimesKst": pb["bestTimesKst"],
         "revenueStrategy": pb["revenueFocus"],

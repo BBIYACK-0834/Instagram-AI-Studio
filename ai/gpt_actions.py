@@ -28,8 +28,10 @@ from link_hub import (
     build_monetization_feedback,
     delete_link,
     list_links,
+    preview_link_cta,
     register_link,
     search_coupang_products,
+    validate_post_link,
 )
 from work_mcp import (
     MAX_DOWNLOAD,
@@ -342,7 +344,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
         "openapi": "3.1.0",
         "info": {
             "title": "삐야기 SNS 수익화 Studio API",
-            "description": "인스타그램 3계정(@yagi_bbi, @home.pick_kr, @don.zip_kr) 기획·가드레일·링크허브·초안함 자동화 API",
+            "description": "등록된 인스타그램 계정 기획·가드레일·링크허브·초안함 자동화 API",
             "version": "1.0.0",
         },
         "servers": [{"url": server_url}],
@@ -358,7 +360,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                             "in": "query",
                             "required": True,
                             "description": "대상 인스타그램 계정 아이디",
-                            "schema": {"type": "string", "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"]},
+                            "schema": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                         }
                     ],
                     "responses": {
@@ -434,7 +436,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                 "schema": {
                                     "type": "object",
                                     "properties": {
-                                        "account": {"type": "string", "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"]},
+                                        "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                                         "title": {"type": "string", "description": "1장 썸네일 제목"},
                                         "caption": {"type": "string", "description": "인스타그램 캡션 본문"},
                                         "slides": {"type": "array", "items": {"type": "string"}},
@@ -471,7 +473,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                     "properties": {
                                         "account": {
                                             "type": "string",
-                                            "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"],
+                                            "enum": list(ACCOUNT_TO_NICHE),
                                             "description": "기본값 yagi_bbi",
                                         },
                                         "title": {"type": "string", "description": "초안함 관리용 에피소드 제목"},
@@ -511,7 +513,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                 "schema": {
                                     "type": "object",
                                     "properties": {
-                                        "account": {"type": "string", "enum": ["yagi_bbi", "home.pick_kr", "don.zip_kr"]},
+                                        "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                                         "title": {"type": "string", "description": "초안함 관리용 제목"},
                                         "caption": {"type": "string", "description": "인스타그램 캡션 본문"},
                                         "monetization_type": {
@@ -538,7 +540,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                 "post": {
                     "operationId": "renderCarouselDraft",
                     "summary": "매거진 HTML/CSS 템플릿 자동 렌더링 + 링크 동시 등록 + 초안함 저장",
-                    "description": "살림집(@home.pick_kr)·머니집(@don.zip_kr) 전용 1080x1350 매거진 카드뉴스를 렌더링해 저장합니다. 생성한 실사 사진은 openaiFileIdRefs로 전달하면 순서대로 photo_1~photo_3에 매핑됩니다.",
+                    "description": "등록된 계정별 1080x1350 매거진 카드뉴스를 렌더링해 저장합니다. 생성한 실사 사진은 openaiFileIdRefs로 전달하면 순서대로 photo_1~photo_3에 매핑됩니다.",
                     "requestBody": {
                         "required": True,
                         "content": {
@@ -546,7 +548,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                 "schema": {
                                     "type": "object",
                                     "properties": {
-                                        "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                                        "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                                         "monetization_type": {
                                             "type": "string",
                                             "enum": ["organic", "affiliate", "sponsored", "group_buy"],
@@ -650,7 +652,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                             "name": "account",
                             "in": "query",
                             "required": True,
-                            "schema": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                            "schema": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                         }
                     ],
                     "responses": {
@@ -662,7 +664,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                 },
                 "post": {
                     "operationId": "registerProfileLink",
-                    "summary": "프로필 링크 허브(/l/계정) 실존 검증 및 번호 등록",
+                    "summary": "프로필 링크 허브(/l/계정) 주소 확인 및 번호 등록",
                     "description": "실제 상품/지원금 URL 접속 여부를 검증한 뒤 프로필 링크 허브 최상단에 번호를 부여해 등록합니다.",
                     "requestBody": {
                         "required": True,
@@ -671,7 +673,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                 "schema": {
                                     "type": "object",
                                     "properties": {
-                                        "account": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                                        "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                                         **link_input_schema["properties"],
                                     },
                                     "required": ["account", "title", "url"],
@@ -695,7 +697,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                             "name": "account",
                             "in": "query",
                             "required": True,
-                            "schema": {"type": "string", "enum": ["home.pick_kr", "don.zip_kr", "yagi_bbi"]},
+                            "schema": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
                         },
                         {
                             "name": "item_code",
@@ -719,6 +721,7 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                     "summary": "쿠팡 파트너스 공식 Open API 상품 검색 및 제휴 링크 발급",
                     "description": "쿠팡 파트너스 API 키가 설정된 경우 키워드로 실제 판매 상품과 수익 추적 링크를 조회합니다.",
                     "parameters": [
+                        {"name": "account", "in": "query", "required": False, "schema": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)}},
                         {"name": "keyword", "in": "query", "required": True, "schema": {"type": "string"}},
                         {"name": "limit", "in": "query", "required": False, "schema": {"type": "integer"}},
                     ],
@@ -795,7 +798,7 @@ def _sync_get_brief(account: str) -> dict:
     niche = ACCOUNT_TO_NICHE.get(norm)
     if not niche:
         raise TransferError(f"지원하지 않는 계정입니다: {account}")
-    guidelines = build_guidelines(niche, "instagram", "info")
+    guidelines = build_guidelines(niche, "instagram", "info", norm)
     feedback = build_monetization_feedback(norm)
     growth_brief: dict[str, Any] = {}
     accounts: list[Any] = []
@@ -892,10 +895,11 @@ def action_validate_guardrails(body: dict, request: FastAPIRequest, token: str =
     )
 
 
-def _maybe_register_link(account: str, link_arg: Any, monetization_type: str) -> dict | None:
-    if not isinstance(link_arg, dict) or not link_arg.get("url"):
-        return None
+def _maybe_register_link(account: str, link_arg: Any, monetization_type: str, caption: str, expected_code: str = "") -> dict | None:
     try:
+        validate_post_link(account, link_arg, monetization_type, caption)
+        if not link_arg:
+            return None
         return register_link(
             account=account,
             title=str(link_arg["title"]),
@@ -905,6 +909,7 @@ def _maybe_register_link(account: str, link_arg: Any, monetization_type: str) ->
             is_affiliate=bool(link_arg.get("is_affiliate", monetization_type == "affiliate")),
             category=str(link_arg.get("category", "")),
             review=str(link_arg.get("review", "")),
+            expected_code=expected_code,
         )
     except ValueError as exc:
         raise TransferError(f"[링크 등록 실패] {exc}") from None
@@ -930,13 +935,13 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
         raise TransferError("시트 이미지는 최대 4장까지 전달할 수 있습니다.")
 
     guard = _enforce_caption_guardrails(account, caption, monetization_type, uses_ai_media=True)
-    registered_link = _maybe_register_link(account, body.get("link"), monetization_type)
 
     auth = {"code": "", "personal": True, "account": account}
     studio("/check", auth)
     with ThreadPoolExecutor(max_workers=3) as pool:
         sheet_raws = list(pool.map(download_oai_attachment, urls))
     jpegs = split_instatoon_sheet_jpegs(sheet_raws, cols=cols, rows=rows, max_panels=max_panels)
+    registered_link = _maybe_register_link(account, body.get("link"), monetization_type, caption)
     auto_pub = bool(body.get("auto_publish", True))
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
@@ -996,13 +1001,13 @@ def _sync_save_image_draft(body: dict) -> dict:
         raise TransferError("인스타그램 캐러셀은 최대 10장까지만 저장할 수 있습니다.")
 
     guard = _enforce_caption_guardrails(account, caption, monetization_type, uses_ai_media=True)
-    registered_link = _maybe_register_link(account, body.get("link"), monetization_type)
 
     auth = {"code": "", "personal": True, "account": account}
     studio("/check", auth)
     with ThreadPoolExecutor(max_workers=4) as pool:
         raw_jpegs = [as_jpeg(download_oai_attachment(u)) for u in urls]
     jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
+    registered_link = _maybe_register_link(account, body.get("link"), monetization_type, caption)
     auto_pub = bool(body.get("auto_publish", True))
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
@@ -1057,10 +1062,6 @@ def _sync_render_carousel(body: dict) -> dict:
     oai_urls = extract_oai_download_urls(body.get("openaiFileIdRefs"))
     public_urls = [str(u).strip() for u in (body.get("photo_urls") or []) if str(u).strip()]
     uses_ai_media = len(oai_urls) > 0
-
-    registered_link = _maybe_register_link(account, body.get("link"), monetization_type)
-    if registered_link and slides and slides[-1].get("type") in ("cta", "toon_cta"):
-        slides[-1]["ctaKeyword"] = registered_link["ctaButtonText"]
 
     slide_texts = [
         " ".join(
@@ -1119,8 +1120,15 @@ def _sync_render_carousel(body: dict) -> dict:
                     s["photo_slot"] = "photo_2"
                     break
 
+    link = body.get("link")
+    try:
+        validate_post_link(account, link, monetization_type, caption)
+        expected_code = preview_link_cta(account, link, slides)
+    except ValueError as exc:
+        raise TransferError(str(exc)) from None
     pngs = render_carousel_pngs(account, slides, photo_bytes)
     jpegs = [base64.b64encode(as_jpeg(png)).decode() for png in pngs]
+    registered_link = _maybe_register_link(account, link, monetization_type, caption, expected_code)
     auto_pub = bool(body.get("auto_publish", True))
     saved = studio("", {**auth, "caption": caption, "title": title, "jpegs": jpegs, "autoPublish": auto_pub, "delayMinutes": 0})
     out: dict[str, Any] = {
@@ -1215,13 +1223,14 @@ async def action_delete_link(
 @router.get("/gpt-actions/t/{token}/coupang-search")
 async def action_coupang_search(
     request: FastAPIRequest,
+    account: str = "",
     keyword: str = Query(...),
     limit: int = Query(default=5),
     token: str = "",
 ) -> dict:
     _verify_personal_auth(request, token)
     try:
-        return await anyio.to_thread.run_sync(search_coupang_products, keyword, limit)
+        return await anyio.to_thread.run_sync(search_coupang_products, keyword, limit, account)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
 

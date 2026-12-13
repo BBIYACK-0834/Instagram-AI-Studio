@@ -99,6 +99,9 @@ def link_summary(payload: dict[str, str]) -> dict:
         "supported": True,
         "clicks": report["totalClicks"],
         "links": report["totalLinks"],
+        "affiliateLinks": report["affiliateLinks"],
+        "affiliateClicks": report["affiliateClicks"],
+        "coupangSearchConfigured": report["coupangSearchConfigured"],
         "top": next((item for item in report["topPerformingLinks"] if item["clicks"] > 0), None),
     }
 

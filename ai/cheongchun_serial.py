@@ -1,14 +1,8 @@
 """《청춘일기》 long-form Instatoon script repository & automatic episode progress tracker for @yagi_bbi."""
 from __future__ import annotations
 
-import json
-import os
-from pathlib import Path
 import re
-import threading
 from typing import Any
-
-_LOCK = threading.Lock()
 
 SERIES_BIBLE = {
     "seriesTitle": "청춘일기",
@@ -243,33 +237,6 @@ CHAPTER_01_EPISODES: dict[int, dict[str, Any]] = {
 }
 
 
-def _progress_path() -> Path:
-    root = Path(os.getenv("STUDIO_MEDIA_ROOT", "/tmp/studio-media"))
-    return root / "cheongchun-progress.json"
-
-
-def _load_progress() -> dict:
-    path = _progress_path()
-    if not path.is_file():
-        # EP.01 has already been published on @yagi_bbi
-        return {"completedEpisodes": [1], "lastTitle": "《청춘일기》 EP.01 나는 어른이 되었다"}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data.get("completedEpisodes"), list):
-            data["completedEpisodes"] = [1]
-        return data
-    except (OSError, ValueError):
-        return {"completedEpisodes": [1]}
-
-
-def _save_progress(data: dict) -> None:
-    path = _progress_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
-
-
 def extract_episode_number(text: str) -> int | None:
     if not text:
         return None
@@ -282,33 +249,25 @@ def extract_episode_number(text: str) -> int | None:
     return None
 
 
-def record_episode_published(title: str, caption: str) -> int | None:
-    ep = extract_episode_number(title) or extract_episode_number(caption)
-    if not ep:
-        return None
-    with _LOCK:
-        data = _load_progress()
-        done = sorted({int(x) for x in data.get("completedEpisodes", [1]) if isinstance(x, int)} | {ep})
-        data["completedEpisodes"] = done
-        data["lastTitle"] = (title or f"《청춘일기》 EP.{ep:02d}")[:150]
-        _save_progress(data)
-    return ep
-
-
-def get_next_episode(recent_posts: list[dict] | None = None) -> dict:
-    with _LOCK:
-        data = _load_progress()
-        completed = {int(x) for x in data.get("completedEpisodes", [1]) if isinstance(x, int)}
-
-    # Also cross-check recent Studio runs/posts so progress never drifts
-    for post in (recent_posts or []):
-        for field in ("title", "captionPreview", "caption"):
-            ep = extract_episode_number(str(post.get(field) or ""))
-            if ep:
-                completed.add(ep)
-
-    max_done = max(completed) if completed else 1
-    next_ep = max_done + 1
+def get_next_episode(recent_posts: list[dict]) -> dict:
+    # Old local progress included unsent drafts. Use Studio publication receipts only.
+    completed, pending = set(), set()
+    for post in recent_posts:
+        title = str(post.get("title") or "")
+        if post.get("format") == "REEL" or "청춘일기" not in title:
+            continue
+        ep = extract_episode_number(title)
+        if not ep or post.get("state") in {"FAILED", "CANCELLED", "WORK_DRAFT"}:
+            continue
+        if post.get("state") == "PUBLISHED" and post.get("publishedAt"):
+            completed.add(ep)
+        else:
+            pending.add(ep)
+    if pending - completed:
+        raise ValueError("이전 청춘일기 피드가 발행 중이거나 결과 미확인 상태입니다. 재게시하지 마세요.")
+    if not completed:
+        raise ValueError("기존 청춘일기 발행 이력을 확인할 수 없습니다. 회차를 임의로 선택하지 마세요.")
+    next_ep = max(completed) + 1
     code = f"EP.{next_ep:02d}"
 
     if next_ep in CHAPTER_01_EPISODES:

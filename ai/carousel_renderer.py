@@ -528,7 +528,7 @@ def render_carousel_pngs(
     photo_bytes: dict[str, bytes] | None = None,
 ) -> list[bytes]:
     norm = account.lstrip("@").strip().lower()
-    theme = ACCOUNT_THEMES.get(norm, ACCOUNT_THEMES["home.pick_kr"])
+    theme = ACCOUNT_THEMES.get(norm, {**ACCOUNT_THEMES["home.pick_kr"], "brandName": f"@{norm}"})
     css = _build_css(theme)
     photos = {slot: _data_uri(raw) for slot, raw in (photo_bytes or {}).items() if raw}
     cover_uri = photos.get("photo_1", "")
