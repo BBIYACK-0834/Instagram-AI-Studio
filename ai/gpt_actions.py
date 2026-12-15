@@ -33,6 +33,11 @@ from link_hub import (
     search_coupang_products,
     validate_post_link,
 )
+from upcoming_queue import (
+    consume_published_assignment,
+    get_today_assignment,
+    get_upcoming_scripts,
+)
 from work_mcp import (
     MAX_DOWNLOAD,
     MAX_JPEG,
@@ -41,6 +46,7 @@ from work_mcp import (
     TransferError,
     _strip_ai_disclosure_lines,
     as_jpeg,
+    as_vertical_carousel_jpeg,
     build_guidelines,
     download as download_oai_attachment,
     fetch_korean_trends,
@@ -554,7 +560,10 @@ def build_openapi_schema(server_url: str, require_bearer: bool = True) -> dict:
                                             "enum": ["organic", "affiliate", "sponsored", "group_buy"],
                                         },
                                         "title": {"type": "string", "description": "초안함 관리용 제목"},
-                                        "caption": {"type": "string", "description": "인스타그램 캡션 (제휴 시 첫 줄 공정위 문구 필수)"},
+                                        "caption": {"type": "string", "description": "인스타그램 캡션 (검색 키워드 포함, 해시태그 5개 이하, 제휴 시 첫 줄 공정위 문구 필수)"},
+                                        "reel_hook": {"type": "string", "description": "권장: 릴스 0초 첫 프레임 상단에 띄울 릴스 전용 짧은 훅(20자 이내)"},
+                                        "reel_cta": {"type": "string", "description": "권장: 릴스 마지막 장 하단 DM 공유·저장 유도 1줄"},
+                                        "reel_caption": {"type": "string", "description": "권장: 릴스 전용 캡션(해시태그 5개 이하)"},
                                         "link": link_input_schema,
                                         "openaiFileIdRefs": file_refs_schema,
                                         "photo_urls": {
@@ -811,12 +820,18 @@ def _sync_get_brief(account: str) -> dict:
         accounts = acc_data.get("accounts", [])
     except TransferError:
         accounts = []
+    recent = growth_brief.get("recentAndTopPosts") if isinstance(growth_brief, dict) else []
+    series = growth_brief.get("seriesPosts") if isinstance(growth_brief, dict) else None
+    upcoming = get_upcoming_scripts(norm, recent_posts=recent, series_posts=series)
+    assignment = get_today_assignment(norm, recent_posts=recent, series_posts=series)
     return {
         "account": f"@{norm}",
         "connectedAccounts": accounts,
         "guidelines": guidelines,
         "growthBrief": growth_brief,
         "monetizationFeedback": feedback,
+        "upcomingScripts": upcoming,
+        "todayAssignment": assignment,
     }
 
 
@@ -955,6 +970,14 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    try:
+        consume_published_assignment(
+            account=account,
+            used_url=(registered_link or {}).get("url", ""),
+            used_title=title,
+        )
+    except Exception:
+        pass
     if bool(body.get("also_save_reel", True)):
         try:
             raw_slides = [base64.b64decode(j) for j in jpegs]
@@ -967,6 +990,9 @@ def _sync_split_instatoon_sheet(body: dict) -> dict:
                     slide_bytes_list=raw_slides,
                     auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
+                    reel_caption=str(body.get("reel_caption") or ""),
+                    reel_hook=str(body.get("reel_hook") or ""),
+                    reel_cta=str(body.get("reel_cta") or ""),
                 )
             )
         except Exception as exc:
@@ -1005,7 +1031,12 @@ def _sync_save_image_draft(body: dict) -> dict:
     auth = {"code": "", "personal": True, "account": account}
     studio("/check", auth)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        raw_jpegs = [as_jpeg(download_oai_attachment(u)) for u in urls]
+        downloaded = list(pool.map(download_oai_attachment, urls))
+    use_vertical_guard = len(downloaded) >= 2 and account == "yagi_bbi"
+    raw_jpegs = [
+        as_vertical_carousel_jpeg(raw, idx) if use_vertical_guard else as_jpeg(raw)
+        for idx, raw in enumerate(downloaded, start=1)
+    ]
     jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
     registered_link = _maybe_register_link(account, body.get("link"), monetization_type, caption)
     auto_pub = bool(body.get("auto_publish", True))
@@ -1021,6 +1052,14 @@ def _sync_save_image_draft(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    try:
+        consume_published_assignment(
+            account=account,
+            used_url=(registered_link or {}).get("url", ""),
+            used_title=title,
+        )
+    except Exception:
+        pass
     if bool(body.get("also_save_reel", True)):
         try:
             out.update(
@@ -1032,6 +1071,9 @@ def _sync_save_image_draft(body: dict) -> dict:
                     slide_bytes_list=raw_jpegs,
                     auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
+                    reel_caption=str(body.get("reel_caption") or ""),
+                    reel_hook=str(body.get("reel_hook") or ""),
+                    reel_cta=str(body.get("reel_cta") or ""),
                 )
             )
         except Exception as exc:
@@ -1142,6 +1184,14 @@ def _sync_render_carousel(body: dict) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    try:
+        consume_published_assignment(
+            account=account,
+            used_url=(link or {}).get("url", "") if isinstance(link, dict) else "",
+            used_title=title or cover_title,
+        )
+    except Exception:
+        pass
     if bool(body.get("also_save_reel", True)):
         try:
             out.update(
@@ -1153,6 +1203,10 @@ def _sync_render_carousel(body: dict) -> dict:
                     slide_bytes_list=pngs,
                     auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=20,
+                    reel_caption=str(body.get("reel_caption") or ""),
+                    reel_hook=str(body.get("reel_hook") or ""),
+                    reel_cta=str(body.get("reel_cta") or ""),
+                    slide_texts=slide_texts,
                 )
             )
         except Exception as exc:

@@ -32,15 +32,15 @@ ACCOUNT_THEMES = {
     },
     "don.zip_kr": {
         "brandName": "@don.zip_kr",
-        "bgPrimary": "#F7F9FC",
-        "bgSecondary": "#EDF2F7",
+        "bgPrimary": "#F4F6FA",
+        "bgSecondary": "#EAEFF6",
         "bgCard": "#FFFFFF",
-        "border": "#DCE4EE",
-        "subtleBorder": "#DCE4EE",
-        "textPrimary": "#0F172A",
-        "textSecondary": "#334155",
-        "textMuted": "#64748B",
-        "accent": "#1D4ED8",
+        "border": "#E5E8EB",
+        "subtleBorder": "#E5E8EB",
+        "textPrimary": "#191F28",
+        "textSecondary": "#4E5968",
+        "textMuted": "#8B95A1",
+        "accent": "#3182F6",
     },
 }
 
@@ -114,7 +114,8 @@ html, body {{
   padding: 0 4px;
 }}
 .hl-photo {{ color: #F4E6C8; }}
-.hl-blue {{ color: #93C5FD; }}
+.hl-blue {{ color: #3182F6; }}
+.hl-cta {{ color: #DBEAFE; }}
 
 .cover-wrap {{
   position: relative;
@@ -153,30 +154,86 @@ html, body {{
   position: relative;
   width: 1080px;
   height: 1350px;
-  background: radial-gradient(circle at 85% 18%, rgba(37,99,235,0.32), transparent 48%),
-              linear-gradient(160deg, #0B1220 0%, #162440 100%);
-  padding: 120px 84px 140px 84px;
+  background: radial-gradient(circle at 88% 12%, rgba(49,130,246,0.12), transparent 44%),
+              linear-gradient(180deg, #F8FAFD 0%, #EFF3F9 100%);
+  padding: 112px 80px 128px 80px;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 32px;
-  color: #FFFFFF;
+  justify-content: space-between;
+  gap: 28px;
+  color: #191F28;
+}}
+.stat-top {{
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
 }}
 .stat-badge {{
   align-self: flex-start;
-  padding: 10px 22px;
+  padding: 11px 24px;
   border-radius: 999px;
-  background: rgba(59,130,246,0.22);
-  border: 1px solid rgba(147,197,253,0.4);
-  color: #BFDBFE;
-  font-size: 23px;
-  font-weight: 600;
+  background: #E8F3FF;
+  color: #1B64DA;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }}
-.stat-big {{ font-size: 132px; line-height: 1.05; font-weight: 900; letter-spacing: -0.04em; color: #93C5FD; }}
-.stat-label {{ font-size: 28px; font-weight: 500; color: rgba(255,255,255,0.74); margin-top: -12px; }}
-.stat-divider {{ width: 72px; height: 4px; border-radius: 2px; background: #3B82F6; margin: 10px 0; }}
-.stat-title {{ font-size: 64px; line-height: 1.26; font-weight: 800; letter-spacing: -0.038em; color: #FFFFFF; word-break: keep-all; }}
-.stat-sub {{ font-size: 28px; line-height: 1.55; color: rgba(255,255,255,0.8); }}
+.stat-title {{
+  font-size: 72px;
+  line-height: 1.24;
+  font-weight: 900;
+  letter-spacing: -0.042em;
+  color: #191F28;
+  word-break: keep-all;
+}}
+.stat-card {{
+  background: #FFFFFF;
+  border-radius: 34px;
+  padding: 46px 48px;
+  border: 1.5px solid #E5E8EB;
+  box-shadow: 0 24px 56px rgba(25,31,40,0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}}
+.stat-label {{
+  font-size: 27px;
+  font-weight: 700;
+  color: #4E5968;
+  letter-spacing: -0.02em;
+}}
+.stat-big {{
+  font-size: 114px;
+  line-height: 1.04;
+  font-weight: 900;
+  letter-spacing: -0.045em;
+  color: #3182F6;
+  word-break: keep-all;
+}}
+.stat-divider {{
+  width: 100%;
+  height: 1.5px;
+  background: #F2F4F6;
+  margin: 8px 0 4px 0;
+}}
+.stat-sub {{
+  font-size: 28px;
+  line-height: 1.48;
+  font-weight: 700;
+  color: #F04452;
+  letter-spacing: -0.025em;
+  word-break: keep-all;
+}}
+.stat-swipe {{
+  align-self: flex-start;
+  padding: 14px 26px;
+  border-radius: 999px;
+  background: #191F28;
+  color: #FFFFFF;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}}
 
 .toon-cover {{
   width: 1080px;
@@ -373,7 +430,7 @@ html, body {{
 
 .cta-wrap {{ position: relative; width: 1080px; height: 1350px; background-size: cover; background-position: center; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 120px 84px 160px 84px; gap: 36px; }}
 .cta-wrap.photo-bg::before {{ content: ""; position: absolute; inset: 0; background: rgba(24,29,27,0.72); backdrop-filter: blur(14px); }}
-.cta-wrap.solid-bg {{ background: linear-gradient(160deg, #0B1220 0%, #162440 100%); }}
+.cta-wrap.solid-bg {{ background: linear-gradient(155deg, #1B64DA 0%, #3182F6 100%); }}
 .cta-wrap > * {{ position: relative; z-index: 2; }}
 .cta-title {{ font-size: 62px; line-height: 1.32; font-weight: 700; letter-spacing: -0.038em; color: #FFFFFF; word-break: keep-all; }}
 .cta-pill {{ margin-top: 12px; padding: 26px 60px; border-radius: 999px; background: #FFFFFF; color: #0F172A; font-size: 38px; font-weight: 800; letter-spacing: -0.025em; box-shadow: 0 14px 36px rgba(0,0,0,0.28); }}
@@ -408,16 +465,18 @@ def _render_slide_html(
         inner = f"<div class='cover-wrap' style=\"{bg_style}\">{tag_html}<div class='cover-title'>{title_html}</div>{sub_html}</div>"
 
     elif stype == "stat_cover":
-        is_dark_top = is_dark_bottom = True
+        is_dark_top = is_dark_bottom = False
         badge_html = f"<div class='stat-badge'>{_esc(slide.get('badge'))}</div>" if slide.get("badge") else ""
         title_html = _fmt_hl(slide.get("title"), slide.get("highlight"), "hl-blue")
-        sub_html = f"<div class='stat-sub'>{_fmt_hl(slide.get('subtitle'), '', 'hl-blue')}</div>" if slide.get("subtitle") else ""
+        sub_html = f"<div class='stat-divider'></div><div class='stat-sub'>{_fmt_hl(slide.get('subtitle'), '', 'hl-blue')}</div>" if slide.get("subtitle") else ""
         inner = (
-            f"<div class='stat-cover'>{badge_html}"
-            f"<div class='stat-big'>{_esc(slide.get('statValue'))}</div>"
+            f"<div class='stat-cover'>"
+            f"<div class='stat-top'>{badge_html}<div class='stat-title'>{title_html}</div></div>"
+            f"<div class='stat-card'>"
             f"<div class='stat-label'>{_esc(slide.get('statLabel'))}</div>"
-            f"<div class='stat-divider'></div>"
-            f"<div class='stat-title'>{title_html}</div>{sub_html}</div>"
+            f"<div class='stat-big'>{_esc(slide.get('statValue'))}</div>"
+            f"{sub_html}</div>"
+            f"<div class='stat-swipe'>넘겨서 1분 만에 확인하기 &rarr;</div></div>"
         )
 
     elif stype == "toon_cover":
@@ -493,7 +552,7 @@ def _render_slide_html(
         bg_uri = photo_uri or cover_uri
         cta_cls = "cta-wrap photo-bg" if bg_uri else "cta-wrap solid-bg"
         bg_style = f"background-image: url('{bg_uri}');" if bg_uri else ""
-        hi_cls = "hl-photo" if bg_uri else "hl-blue"
+        hi_cls = "hl-photo" if bg_uri else "hl-cta"
         title_html = _fmt_hl(slide.get("title"), slide.get("highlight"), hi_cls)
         kw_raw = (slide.get("ctaKeyword") or "프로필 링크에서 바로 확인").strip()
         pill_text = f"댓글에 &ldquo;{_esc(kw_raw)}&rdquo;" if len(kw_raw) <= 5 else _esc(kw_raw)
@@ -515,9 +574,10 @@ def _render_slide_html(
 
     top_cls = "page-num light" if is_dark_top else "page-num"
     bot_cls = "brand-mark light" if is_dark_bottom else "brand-mark"
+    page_num_html = f"<div class='{top_cls}'>{idx_str} / {tot_str}</div>" if idx > 0 else ""
     return (
         f"<!DOCTYPE html><html lang='ko'><head><meta charset='UTF-8' /><style>{css}</style></head>"
-        f"<body><div class='canvas'><div class='{top_cls}'>{idx_str} / {tot_str}</div>"
+        f"<body><div class='canvas'>{page_num_html}"
         f"{inner}<div class='{bot_cls}'>{_esc(theme['brandName'])}</div></div></body></html>"
     )
 

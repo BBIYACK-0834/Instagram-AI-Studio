@@ -116,6 +116,11 @@ class WorkDrafts {
 
     java.util.Map<String, Object> growthBrief(String accountHint) {
         Target target = primaryTarget(accountHint);
+        return growthBriefFor(target.owner(), target.account());
+    }
+
+    java.util.Map<String, Object> growthBriefFor(UUID owner, String accountId) {
+        Target target = new Target(owner, accountId);
         String username = studio.db.query("""
                 SELECT username FROM instagram_accounts WHERE owner_id=? AND instagram_id=?
                 """, (rs, row) -> rs.getString(1), target.owner(), target.account()).stream().findFirst().orElse("");
@@ -162,14 +167,17 @@ class WorkDrafts {
         if ("yagi_bbi".equalsIgnoreCase(username)) {
             // The ten most recent posts include Reels and drafts. Neither advances the series.
             result.put("seriesPosts", studio.db.query("""
-                    SELECT plan->>'title' AS title, state, published_at
+                    SELECT COALESCE(plan->>'title', '') AS title,
+                           LEFT(COALESCE(plan->>'caption', ''), 240) AS caption_preview,
+                           state, published_at
                       FROM studio_runs
                      WHERE owner_id=? AND account_id=? AND format <> 'REEL'
                        AND state NOT IN ('FAILED', 'CANCELLED', 'WORK_DRAFT')
-                       AND plan->>'title' LIKE '%청춘일기%'
+                       AND (plan->>'title' LIKE '%청춘일기%' OR plan->>'caption' LIKE '%청춘일기%')
                     """, (rs, row) -> {
                 var post = new java.util.LinkedHashMap<String, Object>();
                 post.put("title", rs.getString("title"));
+                post.put("captionPreview", rs.getString("caption_preview"));
                 post.put("state", rs.getString("state"));
                 post.put("publishedAt", rs.getObject("published_at", OffsetDateTime.class));
                 return post;

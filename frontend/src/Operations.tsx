@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, RefreshCw } from 'lucide-react';
+import { Check, ChevronRight, ExternalLink, Link2, RefreshCw, Shuffle } from 'lucide-react';
 import { api, type Account } from './api';
-import { date, formats, states, type Run } from './ContentStudio';
+import { date, formats, problem, states, type Run } from './ContentStudio';
 
 const groups = { attention: '확인 필요', draft: '승인 대기', queue: '예약·진행 중', done: '게시 완료' };
 type Group = keyof typeof groups;
@@ -9,7 +9,31 @@ type Summary = {
   supported: boolean; clicks: number; links: number; top?: { title: string; clicks: number };
   affiliateLinks?: number; affiliateClicks?: number; coupangSearchConfigured?: boolean;
 };
+type UpcomingCard = {
+  id: string; slot?: number; category: string; hookTitle: string; scriptOutline: string;
+  itemKeyword?: string; officialSourceHint?: string; episodeCode?: string; recommendedOutfit?: string;
+  honestCon?: string; coupangSearchUrl?: string; partnersHomeUrl?: string;
+  stagedUrl?: string; stagedTitle?: string; status: string; requiresLink?: boolean;
+};
+type UpcomingQueue = {
+  supported: boolean; account?: string; niche?: string; requiresLink?: boolean;
+  readyCount?: number; fallbackPolicy?: string;
+  performance?: { performanceBasis?: string; rankedCategories?: string[]; totalClicks?: number };
+  cards?: UpcomingCard[];
+};
 type Result = { account: Account; runs?: Run[] };
+
+const upcomingStatusLabel: Record<string, string> = {
+  READY: '쿠팡 링크 연결됨 · 20시 우선 발행',
+  WAITING_LINK: '쿠팡 링크 대기 (미입력 시 내일 이월)',
+  SCHEDULED_SERIAL: '정식 연재 예정 · 20시 자동 발행',
+  IN_FLIGHT: '현재 발행 진행 중',
+  SCHEDULED_TOPIC: '공식 신청처 검증 · 20시 자동 발행',
+};
+
+function studioJson(body: unknown): RequestInit {
+  return { method: 'POST', headers: { 'X-Studio-Request': '1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
 
 function groupOf(run: Run): Group | undefined {
   if (run.published_at) return 'done';
@@ -48,6 +72,11 @@ export function Operations({ accounts, open, settings, visible }: {
   const [results, setResults] = useState<Result[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [summaries, setSummaries] = useState<Record<string, Summary | null>>({});
+  const [upcoming, setUpcoming] = useState<Record<string, UpcomingQueue | null>>({});
+  const [draftLinks, setDraftLinks] = useState<Record<string, { url: string; title: string; editing?: boolean }>>({});
+  const [cardBusy, setCardBusy] = useState<Record<string, boolean>>({});
+  const [cardNotice, setCardNotice] = useState<Record<string, { ok?: boolean; text: string }>>({});
+
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
@@ -57,9 +86,63 @@ export function Operations({ accounts, open, settings, visible }: {
         .then(summary => {
           if (!controller.signal.aborted) setSummaries(previous => ({ ...previous, [account.id]: summary }));
         });
+      api<UpcomingQueue>('/accounts/' + account.id + '/studio/upcoming-scripts', { signal: controller.signal })
+        .catch(() => null)
+        .then(queue => {
+          if (!controller.signal.aborted) setUpcoming(previous => ({ ...previous, [account.id]: queue }));
+        });
     }
     return () => controller.abort();
   }, [accounts, refresh, visible]);
+
+  async function saveCardLink(account: Account, card: UpcomingCard, clear = false) {
+    const draft = draftLinks[card.id] ?? { url: card.stagedUrl ?? '', title: card.stagedTitle ?? card.itemKeyword ?? '' };
+    const url = clear ? '' : draft.url.trim();
+    const title = clear ? '' : (draft.title.trim() || card.itemKeyword || '');
+    if (!clear && !url) {
+      setCardNotice(prev => ({ ...prev, [card.id]: { text: '쿠팡 파트너스 단축 링크(https://link.coupang.com/...)를 입력해 주세요.' } }));
+      return;
+    }
+    setCardBusy(prev => ({ ...prev, [card.id]: true }));
+    setCardNotice(prev => ({ ...prev, [card.id]: { text: '' } }));
+    try {
+      const next = await api<UpcomingQueue>(
+        '/accounts/' + account.id + '/studio/upcoming-scripts/' + encodeURIComponent(card.id) + '/link',
+        studioJson({ url, title }),
+      );
+      setUpcoming(prev => ({ ...prev, [account.id]: next }));
+      setDraftLinks(prev => ({ ...prev, [card.id]: { url, title, editing: false } }));
+      setCardNotice(prev => ({
+        ...prev,
+        [card.id]: {
+          ok: true,
+          text: clear
+            ? '링크 연결을 해제했어요. 다른 카드를 연결하거나 내일로 이월할 수 있어요.'
+            : '링크 연결 완료! 오늘 오후 8시 자동 발행 성공 시 프로필 허브에 자동 공개돼요.',
+        },
+      }));
+    } catch (error) {
+      setCardNotice(prev => ({ ...prev, [card.id]: { text: problem(error) } }));
+    } finally {
+      setCardBusy(prev => ({ ...prev, [card.id]: false }));
+    }
+  }
+
+  async function swapUpcomingCard(account: Account, card: UpcomingCard) {
+    setCardBusy(prev => ({ ...prev, [card.id]: true }));
+    setCardNotice(prev => ({ ...prev, [card.id]: { text: '' } }));
+    try {
+      const next = await api<UpcomingQueue>(
+        '/accounts/' + account.id + '/studio/upcoming-scripts/' + encodeURIComponent(card.id) + '/replace',
+        studioJson({}),
+      );
+      setUpcoming(prev => ({ ...prev, [account.id]: next }));
+    } catch (error) {
+      setCardNotice(prev => ({ ...prev, [card.id]: { text: problem(error) } }));
+    } finally {
+      setCardBusy(prev => ({ ...prev, [card.id]: false }));
+    }
+  }
 
   const [busy, setBusy] = useState(true);
   const [group, setGroup] = useState<Group>();
@@ -171,6 +254,136 @@ export function Operations({ accounts, open, settings, visible }: {
       {rows.length > limit && <button className="button subtle" onClick={() => setLimit(limit + 6)}>더 보기</button>}
       <p className="operations-note">한국 시간 · 계정별 최근 작업 40건과 진행 중인 작업, 미승인 초안 기준</p>
     </> : busy && <p role="status">작업을 불러오는 중…</p>}
+    <h3>다음 올라갈 대본 예고 (향후 3개) · 쿠팡 링크 사전 연결</h3>
+    <p className="operations-note upcoming-intro">
+      모바일에서 미리 대본을 확인하고 상품 추천 계정에 쿠팡 파트너스 링크를 붙여 두면 오후 8시 자동 발행 때 해당 상품으로 제작·공개됩니다. 링크를 안 넣은 날에는 카드가 사라지지 않고 내일로 자동 이월되며 일반 살림 팁이 올라갑니다.
+    </p>
+    <div className="upcoming-accounts">
+      {accounts.filter(account => !accountId || account.id === accountId).map(account => {
+        const queue = upcoming[account.id];
+        const canSwap = queue?.niche === 'living_item' || queue?.niche === 'finance_tip' || queue?.niche === 'character_toon';
+        return <div className="upcoming-account" key={account.id}>
+          <div className="upcoming-account-head">
+            <div>
+              <strong>@{account.username}</strong>
+              {queue?.performance?.performanceBasis &&
+                <span className="upcoming-basis">{queue.performance.performanceBasis}</span>}
+            </div>
+            {queue?.requiresLink && <span className={'upcoming-count' + ((queue.readyCount ?? 0) > 0 ? ' ready' : '')}>
+              연결 완료 {queue.readyCount ?? 0} / {(queue.cards ?? []).length}
+            </span>}
+          </div>
+          {queue === undefined ? <p className="operations-note">예고 대본 불러오는 중…</p>
+            : !queue ? <p className="operations-note">예고 대본을 불러오지 못했어요. 새로고침해 주세요.</p>
+            : !queue.supported ? <p className="operations-note">이 계정은 자동 대본 예고 대상이 아닙니다.</p> : <>
+              {queue.fallbackPolicy && <p className="upcoming-policy">{queue.fallbackPolicy}</p>}
+              <div className="upcoming-grid">
+                {(queue.cards ?? []).map((card, index) => {
+                  const isReady = card.status === 'READY' && !!card.stagedUrl;
+                  const draft = draftLinks[card.id] ?? {
+                    url: card.stagedUrl ?? '',
+                    title: card.stagedTitle ?? card.itemKeyword ?? '',
+                    editing: false,
+                  };
+                  const showForm = !!card.requiresLink && (!isReady || draft.editing);
+                  const working = !!cardBusy[card.id];
+                  const feedback = cardNotice[card.id];
+                  return <article className={'upcoming-card' + (isReady ? ' ready' : '')} key={card.id}>
+                    <div className="upcoming-badges">
+                      <span className="upcoming-slot">예고 #{card.slot ?? index + 1}</span>
+                      <span className="upcoming-category">{card.category}</span>
+                      <span className={'upcoming-status ' + card.status.toLowerCase()}>
+                        {upcomingStatusLabel[card.status] ?? card.status}
+                      </span>
+                    </div>
+                    <h4>{card.hookTitle}</h4>
+                    {card.itemKeyword && <p className="upcoming-target">추천 상품 · <b>{card.itemKeyword}</b></p>}
+                    {card.officialSourceHint && <p className="upcoming-target">공식 확인처 · <b>{card.officialSourceHint}</b></p>}
+                    {card.episodeCode && <p className="upcoming-target">연재 회차 · <b>{card.episodeCode}</b></p>}
+                    <p className="upcoming-outline">{card.scriptOutline}</p>
+                    {card.honestCon && <small className="upcoming-con">솔직 체크 · {card.honestCon}</small>}
+
+                    {card.requiresLink && <div className="upcoming-links">
+                      {card.coupangSearchUrl && <a className="button subtle setup-link" href={card.coupangSearchUrl} target="_blank" rel="noreferrer">
+                        쿠팡에서 상품 찾기 <ExternalLink size={14} />
+                      </a>}
+                      {card.partnersHomeUrl && <a className="button subtle setup-link" href={card.partnersHomeUrl} target="_blank" rel="noreferrer">
+                        파트너스 링크 발급 <ExternalLink size={14} />
+                      </a>}
+                    </div>}
+
+                    {isReady && !draft.editing && <div className="upcoming-connected">
+                      <p><Check size={15} /> <b>{card.stagedTitle || card.itemKeyword}</b></p>
+                      <a href={card.stagedUrl} target="_blank" rel="noreferrer">{card.stagedUrl}</a>
+                      <small>오후 8시 피드·릴스 제작 성공 후 프로필 링크 허브 최상단에 자동 공개됩니다.</small>
+                      <div className="upcoming-card-actions">
+                        <button className="button subtle" disabled={working} onClick={() =>
+                          setDraftLinks(prev => ({
+                            ...prev,
+                            [card.id]: { url: card.stagedUrl ?? '', title: card.stagedTitle ?? card.itemKeyword ?? '', editing: true },
+                          }))}>
+                          링크 수정
+                        </button>
+                        <button className="button subtle" disabled={working} onClick={() => void saveCardLink(account, card, true)}>
+                          링크 해제
+                        </button>
+                      </div>
+                    </div>}
+
+                    {showForm && <div className="upcoming-form">
+                      <label>
+                        <span>쿠팡 파트너스 링크</span>
+                        <input
+                          type="url"
+                          inputMode="url"
+                          placeholder="https://link.coupang.com/a/..."
+                          value={draft.url}
+                          onChange={event => setDraftLinks(prev => ({
+                            ...prev,
+                            [card.id]: { ...draft, url: event.target.value },
+                          }))}
+                        />
+                      </label>
+                      <label>
+                        <span>프로필 허브 노출 상품명 (선택)</span>
+                        <input
+                          type="text"
+                          maxLength={80}
+                          placeholder={card.itemKeyword || '비워두면 추천 상품명으로 자동 등록'}
+                          value={draft.title}
+                          onChange={event => setDraftLinks(prev => ({
+                            ...prev,
+                            [card.id]: { ...draft, title: event.target.value },
+                          }))}
+                        />
+                      </label>
+                      <div className="upcoming-card-actions">
+                        <button className="button primary" disabled={working} onClick={() => void saveCardLink(account, card, false)}>
+                          <Link2 size={15} /> {working ? '확인 중…' : '이 상품으로 링크 연결'}
+                        </button>
+                        {isReady && <button className="button subtle" disabled={working} onClick={() =>
+                          setDraftLinks(prev => ({ ...prev, [card.id]: { ...draft, editing: false } }))}>
+                          취소
+                        </button>}
+                      </div>
+                    </div>}
+
+                    {feedback?.text && <p className={feedback.ok ? 'upcoming-feedback ok' : 'notice'} role="status">
+                      {feedback.text}
+                    </p>}
+
+                    {canSwap && <div className="upcoming-swap-row">
+                      <button className="button subtle" disabled={working} onClick={() => void swapUpcomingCard(account, card)}>
+                        <Shuffle size={14} /> 다른 추천으로 교체
+                      </button>
+                    </div>}
+                  </article>;
+                })}
+              </div>
+            </>}
+        </div>;
+      })}
+    </div>
     <h3>프로필 링크 성과</h3>
     <div className="channel-grid">
       {accounts.filter(account => !accountId || account.id === accountId).map(account => {

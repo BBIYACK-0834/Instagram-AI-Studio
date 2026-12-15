@@ -249,32 +249,13 @@ def extract_episode_number(text: str) -> int | None:
     return None
 
 
-def get_next_episode(recent_posts: list[dict]) -> dict:
-    # Old local progress included unsent drafts. Use Studio publication receipts only.
-    completed, pending = set(), set()
-    for post in recent_posts:
-        title = str(post.get("title") or "")
-        if post.get("format") == "REEL" or "청춘일기" not in title:
-            continue
-        ep = extract_episode_number(title)
-        if not ep or post.get("state") in {"FAILED", "CANCELLED", "WORK_DRAFT"}:
-            continue
-        if post.get("state") == "PUBLISHED" and post.get("publishedAt"):
-            completed.add(ep)
-        else:
-            pending.add(ep)
-    if pending - completed:
-        raise ValueError("이전 청춘일기 피드가 발행 중이거나 결과 미확인 상태입니다. 재게시하지 마세요.")
-    if not completed:
-        raise ValueError("기존 청춘일기 발행 이력을 확인할 수 없습니다. 회차를 임의로 선택하지 마세요.")
-    next_ep = max(completed) + 1
-    code = f"EP.{next_ep:02d}"
-
-    if next_ep in CHAPTER_01_EPISODES:
-        ep_data = CHAPTER_01_EPISODES[next_ep]
+def _episode_payload(ep_num: int, completed: set[int]) -> dict:
+    code = f"EP.{ep_num:02d}"
+    if ep_num in CHAPTER_01_EPISODES:
+        ep_data = CHAPTER_01_EPISODES[ep_num]
         return {
             "mode": "scripted_chapter_1",
-            "episodeNumber": next_ep,
+            "episodeNumber": ep_num,
             "episodeCode": code,
             "completedEpisodes": sorted(completed),
             "chapter": ep_data["chapter"],
@@ -291,12 +272,11 @@ def get_next_episode(recent_posts: list[dict]) -> dict:
             ],
         }
 
-    # CHAPTER 02 ~ CHAPTER 05 planned saga (EP.09 ~ EP.40)
-    if next_ep in EXTENDED_CHAPTER_BEATS:
-        info = EXTENDED_CHAPTER_BEATS[next_ep]
+    if ep_num in EXTENDED_CHAPTER_BEATS:
+        info = EXTENDED_CHAPTER_BEATS[ep_num]
         return {
             "mode": "planned_saga_continuation",
-            "episodeNumber": next_ep,
+            "episodeNumber": ep_num,
             "episodeCode": code,
             "completedEpisodes": sorted(completed),
             "chapter": info["chapter"],
@@ -306,24 +286,23 @@ def get_next_episode(recent_posts: list[dict]) -> dict:
             "pageCount": 6,
             "seriesBible": SERIES_BIBLE,
             "rules": [
-                f"위 줄거리({info['beat']})를 바탕으로 이전 회차(EP.{next_ep - 1:02d})와 자연스럽게 이어지는 {code} 6페이지 대본(1p 표지 + 2~5p 상·하 2컷 전개 + 6p 여운 엔딩 + 댓글 질문)을 작성하고 세로형(4:5) 낱장 이미지 6장을 생성한다.",
+                f"위 줄거리({info['beat']})를 바탕으로 이전 회차(EP.{ep_num - 1:02d})와 자연스럽게 이어지는 {code} 6페이지 대본(1p 표지 + 2~5p 상·하 2컷 전개 + 6p 여운 엔딩 + 댓글 질문)을 작성하고 세로형(4:5) 낱장 이미지 6장을 생성한다.",
                 "주인공 삐야기, 친구 A·친구 B, 엄마의 기존 성격·말투·순백 미니멀 낙서체 그림체를 100% 유지한다.",
                 "대본·이미지·캡션 어디에도 AI 관련 표현을 절대 넣지 않는다.",
                 "생성 완료 즉시 save_studio_image_draft(account='yagi_bbi', auto_publish=true, also_save_reel=true, reel_delay_minutes=20)로 피드 즉시 게시 + 20분 뒤 릴스 자동 게시를 등록한다.",
             ],
         }
 
-    # SEASON 2 infinite continuation (EP.41+): Adult Bbiyagi's relatable daily survival & consumption toon
     season2_themes = (
         ("office_rookie", "직장인 월급날·점심시간·칼퇴·연차·월요병 현실 공감"),
         ("home_lazy", "5평 자취생의 생활 절약·장보기·주말 휴식·집콕 현실 공감"),
         ("outing_casual", "친구 A·B와의 주말 약속·소비 공감·소소한 행복"),
         ("office_rookie", "사회초년생의 재테크·통장 관리·충동구매 반성 공감"),
     )
-    outfit_s2, theme_s2 = season2_themes[(next_ep - 41) % len(season2_themes)]
+    outfit_s2, theme_s2 = season2_themes[(ep_num - 41) % len(season2_themes)]
     return {
         "mode": "season_2_infinite_daily",
-        "episodeNumber": next_ep,
+        "episodeNumber": ep_num,
         "episodeCode": code,
         "completedEpisodes": sorted(completed),
         "chapter": "SEASON 2. 어른 삐야기의 현실 생존 일상",
@@ -342,3 +321,61 @@ def get_next_episode(recent_posts: list[dict]) -> dict:
             "생성 완료 즉시 save_studio_image_draft(account='yagi_bbi', auto_publish=true, also_save_reel=true, reel_delay_minutes=20)로 피드 즉시 게시 + 20분 뒤 릴스 자동 게시를 등록한다.",
         ],
     }
+
+
+def _scan_series_progress(recent_posts: list[dict]) -> tuple[set[int], set[int]]:
+    completed: set[int] = set()
+    pending: set[int] = set()
+    for post in recent_posts:
+        if post.get("format") == "REEL":
+            continue
+        title = str(post.get("title") or "")
+        caption_preview = str(post.get("captionPreview") or post.get("caption") or "")
+        combined = f"{title}\n{caption_preview}"
+        if "청춘일기" not in combined:
+            continue
+        ep = extract_episode_number(title) or extract_episode_number(caption_preview)
+        if not ep or post.get("state") in {"FAILED", "CANCELLED", "WORK_DRAFT"}:
+            continue
+        if post.get("state") in {"PUBLISHED", "COMPLETE"} and post.get("publishedAt"):
+            completed.add(ep)
+        else:
+            pending.add(ep)
+    return completed, pending
+
+
+def get_next_episode(recent_posts: list[dict]) -> dict:
+    # Use Studio publication receipts (both PUBLISHED and 7-day COMPLETE states count as finished).
+    completed, pending = _scan_series_progress(recent_posts)
+    if pending - completed:
+        raise ValueError("이전 청춘일기 피드가 발행 중이거나 결과 미확인 상태입니다. 재게시하지 마세요.")
+    if not completed:
+        raise ValueError("기존 청춘일기 발행 이력을 확인할 수 없습니다. 회차를 임의로 선택하지 마세요.")
+    return _episode_payload(max(completed) + 1, completed)
+
+
+def preview_upcoming_episodes(recent_posts: list[dict] | None = None, count: int = 3) -> list[dict]:
+    completed, pending = _scan_series_progress(recent_posts or [])
+    start_ep = (max(completed) + 1) if completed else 1
+    in_flight = sorted(pending - completed)
+    cards: list[dict] = []
+    for offset in range(max(1, min(7, count))):
+        ep_num = start_ep + offset
+        data = _episode_payload(ep_num, completed)
+        summary = (
+            data["pages"][1]
+            if data.get("pages") and len(data["pages"]) > 1
+            else str(data.get("episodeBeat") or "")
+        )
+        cards.append({
+            "id": f"ep-{ep_num:02d}",
+            "slot": offset + 1,
+            "episodeCode": data["episodeCode"],
+            "hookTitle": data["fullTitle"],
+            "category": data["chapter"].split(".")[0].strip(),
+            "scriptOutline": summary,
+            "recommendedOutfit": data["recommendedOutfit"],
+            "status": "IN_FLIGHT" if ep_num in in_flight else "SCHEDULED_SERIAL",
+            "requiresLink": False,
+        })
+    return cards

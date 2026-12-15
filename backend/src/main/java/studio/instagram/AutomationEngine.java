@@ -279,7 +279,7 @@ class AutomationEngine {
         String id = withToken(job, (instagram, token) -> switch (job.format()) {
             case "REEL" -> instagram.createContainer(job.account(), Map.of(
                     "media_type", "REELS", "video_url", delivery(job, "reel.mp4"),
-                    "caption", caption, "share_to_feed", "true"), token);
+                    "caption", caption, "share_to_feed", "WORK".equals(job.source()) ? "false" : "true"), token);
             case "IMAGE" -> instagram.createContainer(job.account(), Map.of(
                     "image_url", delivery(job, "page-1.jpg"), "caption", caption), token);
             case "CAROUSEL", "COMIC" -> {
@@ -405,7 +405,7 @@ class AutomationEngine {
                 .map(row -> studio.read(row.get("metrics"))).toList();
         if (ContentStudio.now().isAfter(job.posted().plusHours(age).plusHours(2))) peers = List.of();
         JsonNode evaluation = studio.json.valueToTree(PerformanceScore.evaluate(metrics, peers,
-                studio.settings(job.owner(), job.account()).path("weights")));
+                studio.settings(job.owner(), job.account()).path("weights"), job.format()));
         studio.db.update("""
                 INSERT INTO studio_snapshots(run_id,age_hours,metrics,evaluation) VALUES (?,?,?::jsonb,?::jsonb)
                 ON CONFLICT(run_id,age_hours) DO NOTHING

@@ -179,6 +179,19 @@ def coupang_configured() -> bool:
     return all(os.getenv(key, "").strip() for key in ("COUPANG_ACCESS_KEY", "COUPANG_SECRET_KEY"))
 
 
+def _staged_ready_cards(account: str) -> list[dict]:
+    norm = account.lstrip("@").strip().lower()
+    path = Path(os.getenv("STUDIO_MEDIA_ROOT", "/tmp/studio-media")) / "upcoming-queue.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        cards = data.get("accounts", {}).get(norm, {}).get("cards") or []
+        return [c for c in cards if isinstance(c, dict) and c.get("status") == "READY" and c.get("stagedUrl")]
+    except (OSError, ValueError):
+        return []
+
+
 def validate_post_link(account: str, link: dict | None, monetization_type: str, caption: str) -> None:
     if not link:
         return
@@ -194,10 +207,11 @@ def validate_post_link(account: str, link: dict | None, monetization_type: str, 
         line = caption.strip().partition("\n")[0].replace(" ", "")
         if "쿠팡파트너스" not in line or "수수료" not in line or "제공받" not in line:
             raise ValueError("캡션 첫 줄에 쿠팡 파트너스 활동과 수수료 제공 사실을 적어 주세요.")
-        if not coupang_configured() and not any(
-            it.get("isAffiliate") and it.get("url") == url for it in list_links(account)["items"]
-        ):
-            raise ValueError("API 키가 없으면 이 계정의 허브에 미리 등록한 파트너스 링크만 사용할 수 있습니다.")
+        if not coupang_configured():
+            in_hub = any(it.get("isAffiliate") and it.get("url") == url for it in list_links(account)["items"])
+            in_staged = any(c.get("stagedUrl") == url for c in _staged_ready_cards(account))
+            if not (in_hub or in_staged):
+                raise ValueError("API 키가 없으면 모바일 예고 카드에 연결했거나 허브에 미리 등록한 파트너스 링크만 사용할 수 있습니다.")
 
 
 def verify_live_url(url: str) -> dict:
@@ -865,12 +879,21 @@ def render_hub_index_html() -> str:
 
 
 def _registered_candidates(account: str, keyword: str, limit: int) -> list[dict]:
-    # Only return existing, account-specific links. No live prices or stock implied.
+    # Only return existing, account-specific links (staged upcoming cards first, then profile hub). No live prices or stock implied.
     tokens = keyword.lower().split()
     matches = []
+    seen_urls: set[str] = set()
+    for card in _staged_ready_cards(account):
+        title = str(card.get("stagedTitle") or card.get("itemKeyword") or "")
+        url = str(card.get("stagedUrl") or "")
+        search_hay = f"{title} {card.get('itemKeyword', '')} {card.get('hookTitle', '')}".lower()
+        if is_coupang_partner_url(url) and all(token in search_hay for token in tokens):
+            matches.append({"title": title, "itemCode": "STAGED", "url": url,
+                            "source": "upcoming_queue", "priceVerified": False, "stockVerified": False})
+            seen_urls.add(url)
     for item in list_links(account)["items"]:
         title = item["title"]
-        if (item.get("isAffiliate") and is_coupang_partner_url(item["url"])
+        if (item.get("isAffiliate") and is_coupang_partner_url(item["url"]) and item["url"] not in seen_urls
                 and all(token in title.lower() for token in tokens)):
             matches.append({"title": title, "itemCode": item["code"], "url": item["url"],
                             "source": "profile_hub", "priceVerified": False, "stockVerified": False})

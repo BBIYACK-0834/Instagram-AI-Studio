@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from gpt_actions import router as gpt_actions_router
 from link_hub import build_monetization_feedback, record_click_and_get_url, render_hub_html, render_hub_index_html
+from upcoming_queue import attach_coupang_link, clear_coupang_link, get_upcoming_scripts, replace_upcoming_card
 from work_mcp import (
     MAX_DIRECT_UPLOAD,
     DraftImageError,
@@ -104,6 +105,43 @@ def link_summary(payload: dict[str, str]) -> dict:
         "coupangSearchConfigured": report["coupangSearchConfigured"],
         "top": next((item for item in report["topPerformingLinks"] if item["clicks"] > 0), None),
     }
+
+
+@app.post("/upcoming-scripts", dependencies=[Depends(internal)])
+def upcoming_scripts(payload: dict) -> dict:
+    username = str(payload.get("username") or "")
+    recent_posts = payload.get("recentPosts") if isinstance(payload.get("recentPosts"), list) else []
+    series_posts = payload.get("seriesPosts") if isinstance(payload.get("seriesPosts"), list) else None
+    return get_upcoming_scripts(username, recent_posts=recent_posts, series_posts=series_posts)
+
+
+@app.post("/upcoming-scripts/link", dependencies=[Depends(internal)])
+def upcoming_scripts_link(payload: dict) -> dict:
+    username = str(payload.get("username") or "")
+    card_id = str(payload.get("cardId") or "")
+    url = str(payload.get("url") or "").strip()
+    title = str(payload.get("title") or "").strip()
+    try:
+        if not url:
+            return clear_coupang_link(username, card_id)
+        return attach_coupang_link(username, card_id, url, title)
+    except ValueError as exc:
+        msg = str(exc)
+        code = "upcoming_card_not_found" if "찾을 수 없습니다" in msg else "invalid_coupang_partner_url"
+        raise HTTPException(422, code) from None
+
+
+@app.post("/upcoming-scripts/replace", dependencies=[Depends(internal)])
+def upcoming_scripts_replace(payload: dict) -> dict:
+    username = str(payload.get("username") or "")
+    card_id = str(payload.get("cardId") or "")
+    recent_posts = payload.get("recentPosts") if isinstance(payload.get("recentPosts"), list) else []
+    try:
+        return replace_upcoming_card(username, card_id, recent_posts=recent_posts)
+    except ValueError as exc:
+        msg = str(exc)
+        code = "upcoming_card_not_found" if "찾을 수 없습니다" in msg else "upcoming_replace_not_supported"
+        raise HTTPException(422, code) from None
 
 
 @app.get("/l", response_class=HTMLResponse)

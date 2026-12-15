@@ -85,10 +85,13 @@ const faults: Record<string, string> = {
   media_caption_mismatch:'게시된 콘텐츠의 캡션이 이 작업과 일치하지 않습니다.',
   container_not_confirmed_unpublished:'Meta가 발행 컨테이너의 실패 또는 만료를 확인한 뒤에만 종료할 수 있습니다.',
   daily_post_limit:'일일 게시 한도에 도달했습니다. 다음 날 다시 확인합니다.',
+  invalid_coupang_partner_url:'쿠팡 파트너스에서 발급한 링크(https://link.coupang.com/...)만 연결할 수 있어요.',
+  upcoming_card_not_found:'예고 카드를 찾을 수 없어요. 새로고침 후 다시 시도해 주세요.',
+  upcoming_replace_not_supported:'정식 장편 연재 계정은 회차를 임의로 교체하지 않아요.',
 };
 const dateFormat = new Intl.DateTimeFormat('ko-KR', { dateStyle:'short', timeStyle:'short', timeZone:'Asia/Seoul' });
 export function date(value?: string | number | null) { return value == null ? '—' : dateFormat.format(new Date(value)); }
-function problem(error: unknown) {
+export function problem(error: unknown) {
   const code = error instanceof Error ? error.message : String(error);
   return faults[code] ?? errorMessage(error);
 }

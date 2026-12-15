@@ -22,12 +22,18 @@ from pillow_heif import register_heif_opener
 from carousel_renderer import render_carousel_pngs
 from cheongchun_serial import get_next_episode
 from reel_renderer import render_reel_mp4_for_run
+from upcoming_queue import (
+    consume_published_assignment,
+    get_today_assignment,
+    get_upcoming_scripts,
+)
 from content_guardrails import (
     ACCOUNT_TO_NICHE,
     BBIYAGI_CHARACTER_LOCK,
     FTC_DISCLOSURE_MARKERS,
     NICHE_GUIDELINES,
     build_bbiyagi_prompt,
+    trim_hashtags,
     validate_draft_guardrails,
 )
 from link_hub import (
@@ -190,6 +196,46 @@ def as_jpeg(raw: bytes) -> bytes:
                               "이미지를 읽을 수 없습니다. JPG, PNG, WebP, AVIF, HEIC/HEIF, GIF, BMP, TIFF 파일을 확인해 주세요.") from None
 
 
+def as_vertical_carousel_jpeg(raw: bytes, page_num: int) -> bytes:
+    """Validate single vertical/square slide (blocking landscape multi-panel sheets) and fit losslessly into 4:5 (1080x1350)."""
+    try:
+        with Image.open(io.BytesIO(raw), formats=WORK_IMAGE_FORMATS) as source:
+            if source.width * source.height > 20_000_000:
+                raise DraftImageError("work_image_too_many_pixels", "2,000만 픽셀 이하의 이미지를 선택해 주세요.")
+            if getattr(source, "is_animated", False):
+                raise DraftImageError("work_image_multiple_frames", "프레임이나 페이지가 하나인 정지 이미지를 선택해 주세요.")
+            image = ImageOps.exif_transpose(source).convert("RGBA")
+    except DraftImageError:
+        raise
+    except (OSError, ValueError, EOFError, SyntaxError):
+        raise DraftImageError("invalid_work_image", "이미지를 읽을 수 없습니다.") from None
+
+    if image.width > int(image.height * 1.05):
+        raise TransferError(
+            f"[이미지 비율 오류 — 저장 거부] {page_num}번째 이미지가 가로형({image.width}x{image.height})입니다. "
+            "여러 컷이 옆으로 붙은 가로 시트를 캐러셀에 넣으면 인스타그램에서 좌우 말풍선과 대사가 잘립니다. "
+            "반드시 세로형(4:5 또는 2:3, 예: 1024x1536) 낱장 1페이지로 다시 생성한 뒤 저장해 주세요."
+        )
+    if image.width < 320 or image.height < 320:
+        raise DraftImageError("work_image_too_small", "가로·세로 320px 이상인 이미지를 선택해 주세요.")
+
+    target_w, target_h = 1080, 1350
+    scale = min(target_w / image.width, target_h / image.height)
+    new_w = max(1, round(image.width * scale))
+    new_h = max(1, round(image.height * scale))
+    resized = image.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGB", (target_w, target_h), (255, 255, 255))
+    canvas.paste(resized, ((target_w - new_w) // 2, (target_h - new_h) // 2), resized.getchannel("A"))
+    buf = io.BytesIO()
+    canvas.save(buf, "JPEG", quality=92, optimize=True)
+    output = buf.getvalue()
+    if len(output) > MAX_JPEG:
+        buf = io.BytesIO()
+        canvas.save(buf, "JPEG", quality=85, optimize=True)
+        output = buf.getvalue()
+    return output
+
+
 @server.list_tools()
 async def tools() -> list[types.Tool]:
     return [types.Tool(
@@ -219,8 +265,10 @@ async def tools() -> list[types.Tool]:
                 "publish_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 게시 지연 분(기본값 0=즉시 발행)"},
                 "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 게시물과 함께 9:16 릴스 MP4 영상도 자동으로 동시 생성·발행합니다."},
                 "reel_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 대비 릴스 자동 발행 시차 분(기본값 20분 뒤 자동 업로드)"},
-                "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
-                "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
+                "reel_hook": {"type": "string", "maxLength": 40, "description": "권장: 릴스 0초 첫 프레임 상단에 띄울 릴스 전용 훅 문구(20자 이내, 피드 표지와 다른 각도 권장)"},
+                "reel_cta": {"type": "string", "maxLength": 50, "description": "권장: 릴스 마지막 장 하단 DM 공유·저장 유도 1줄(예: '이거 생각나는 친구한테 보내주세요 📩')"},
+                "reel_caption": {"type": "string", "maxLength": 2200, "description": "권장: 릴스 전용 캡션(검색 키워드+DM 공유 유도, 해시태그 5개 이하)"},
+                "reel_seconds_per_slide": {"type": "number", "minimum": 1.5, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
             "required": ["image", "caption"],
@@ -236,6 +284,8 @@ async def tools() -> list[types.Tool]:
                 "reelPublishAt": {"type": ["string", "null"]},
                 "reelDraftId": {"type": "string"},
                 "reelDurationSeconds": {"type": "number"},
+                "reelSlideCount": {"type": "integer"},
+                "reelAudioMode": {"type": "string"},
                 "reelError": {"type": "string"},
             },
             "required": ["draftId", "status"],
@@ -537,8 +587,10 @@ async def tools() -> list[types.Tool]:
                 "publish_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 게시 지연 분(기본값 0=즉시 발행)"},
                 "also_save_reel": {"type": "boolean", "description": "기본값 true — 피드 카드뉴스와 함께 9:16 릴스 MP4 영상도 자동으로 동시 렌더링·발행합니다."},
                 "reel_delay_minutes": {"type": "integer", "minimum": 0, "maximum": 43200, "description": "선택: 피드 대비 릴스 자동 발행 시차 분(기본값 20분 뒤 자동 업로드)"},
-                "reel_caption": {"type": "string", "maxLength": 2200, "description": "선택: 릴스 전용 캡션 (비워 두면 피드 캡션을 그대로 사용)"},
-                "reel_seconds_per_slide": {"type": "number", "minimum": 1.8, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
+                "reel_hook": {"type": "string", "maxLength": 40, "description": "권장: 릴스 0초 첫 프레임 상단에 띄울 릴스 전용 훅 문구(20자 이내, 피드 표지와 다른 각도 권장)"},
+                "reel_cta": {"type": "string", "maxLength": 50, "description": "권장: 릴스 마지막 장 하단 DM 공유·저장 유도 1줄(예: '자취하는 친구한테 슬쩍 보내두세요 📩')"},
+                "reel_caption": {"type": "string", "maxLength": 2200, "description": "권장: 릴스 전용 캡션(검색 키워드+DM 공유 유도, 해시태그 5개 이하)"},
+                "reel_seconds_per_slide": {"type": "number", "minimum": 1.5, "maximum": 8.0, "description": "선택: 릴스 컷당 노출 시간(초)"},
                 "draft_code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{32}$"},
             },
             "required": ["account", "title", "caption", "slides"],
@@ -558,6 +610,8 @@ async def tools() -> list[types.Tool]:
                 "hubUrl": {"type": "string"},
                 "reelDraftId": {"type": "string"},
                 "reelDurationSeconds": {"type": "number"},
+                "reelSlideCount": {"type": "integer"},
+                "reelAudioMode": {"type": "string"},
                 "reelError": {"type": "string"},
             },
             "required": ["draftId", "status", "slideCount", "account"],
@@ -674,6 +728,25 @@ async def tools() -> list[types.Tool]:
             "정확한 제목·6페이지 대본·의상 프리셋·댓글 질문을 반환합니다. @yagi_bbi 연재 시작 시 반드시 가장 먼저 호출하세요."
         ),
         inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+        annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
+        securitySchemes=[{"type": "noauth"}],
+        _meta={"securitySchemes": [{"type": "noauth"}]},
+    ), types.Tool(
+        name="get_upcoming_script_queue",
+        title="계정별 오늘의 배정 대본·사전 연결 쿠팡 링크 및 향후 3일 예고 조회",
+        description=(
+            "모바일 Studio에 예고된 향후 3개 대본과 사용자가 미리 연결해 둔 쿠팡 파트너스 링크(todayAssignment)를 조회합니다. "
+            "상품 계정에서 사용자가 쿠팡 링크를 미리 연결한 경우(mode='affiliate_ready') 반드시 반환된 아이템과 링크로 수익형 게시물을 제작하고, "
+            "링크 미입력 날(mode='organic_fallback')에는 예고 카드를 내일로 이월하고 순수 살림 팁(organic)을 제작하세요."
+        ),
+        inputSchema={
+            "type": "object",
+            "properties": {
+                "account": {"type": "string", "enum": list(ACCOUNT_TO_NICHE)},
+            },
+            "required": ["account"],
+            "additionalProperties": False,
+        },
         annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False),
         securitySchemes=[{"type": "noauth"}],
         _meta={"securitySchemes": [{"type": "noauth"}]},
@@ -885,6 +958,9 @@ def save_companion_reel_draft(
     seconds_per_slide: float | None = None,
     auto_publish: bool = True,
     delay_minutes: int = 20,
+    reel_hook: str = "",
+    reel_cta: str = "",
+    slide_texts: list[str] | None = None,
 ) -> dict:
     reel_id = uuid4()
     reel_meta = render_reel_mp4_for_run(
@@ -892,12 +968,16 @@ def save_companion_reel_draft(
         account=account or auth.get("account", ""),
         slide_bytes_list=slide_bytes_list,
         seconds_per_slide=seconds_per_slide,
+        reel_hook=reel_hook,
+        reel_cta=reel_cta,
+        slide_texts=slide_texts,
     )
     clean_reel_caption = (
         _strip_ai_disclosure_lines(reel_caption.strip())
         if reel_caption and reel_caption.strip()
         else feed_caption
     )
+    clean_reel_caption = trim_hashtags(clean_reel_caption)
     label_title = f"[릴스] {base_title.strip()}" if base_title and base_title.strip() else "[릴스] 자동 변환 릴스"
     # Preserve disclosure when using a shorter Reel caption.
     disclosure = feed_caption.strip().partition("\n")[0]
@@ -905,7 +985,7 @@ def save_companion_reel_draft(
             and not clean_reel_caption.startswith(disclosure)):
         clean_reel_caption = disclosure + "\n" + clean_reel_caption
         if len(clean_reel_caption) > 2200:
-            clean_reel_caption = feed_caption
+            clean_reel_caption = trim_hashtags(feed_caption)
     saved_reel = studio("/reel", {
         **auth,
         "draftId": str(reel_id),
@@ -917,6 +997,8 @@ def save_companion_reel_draft(
     return {
         "reelDraftId": str(UUID(saved_reel["draftId"])),
         "reelDurationSeconds": reel_meta["durationSeconds"],
+        "reelSlideCount": reel_meta.get("slideCount", len(slide_bytes_list)),
+        "reelAudioMode": reel_meta.get("audioMode", "ambient_synth"),
         "reelStatus": saved_reel.get("status", "UNKNOWN"),
         "reelPublishAt": saved_reel.get("publishAt"),
     }
@@ -935,9 +1017,14 @@ def save_image(arguments: dict, personal: bool) -> dict:
     urls = [_extract_file_url(arguments[field]) for field in IMAGE_FIELDS if arguments.get(field)]
     if not urls:
         raise TransferError("저장할 이미지가 없습니다.")
-    clean_caption = _strip_ai_disclosure_lines(arguments["caption"])
+    clean_caption = trim_hashtags(_strip_ai_disclosure_lines(arguments["caption"]))
     with ThreadPoolExecutor(max_workers=4) as pool:
-        raw_jpegs = [as_jpeg(download(u)) for u in urls]
+        downloaded = list(pool.map(download, urls))
+    use_vertical_guard = len(downloaded) >= 2 and (not account or account.lower() == "yagi_bbi")
+    raw_jpegs = [
+        as_vertical_carousel_jpeg(raw, idx) if use_vertical_guard else as_jpeg(raw)
+        for idx, raw in enumerate(downloaded, start=1)
+    ]
     jpegs = [base64.b64encode(raw).decode() for raw in raw_jpegs]
     title = arguments.get("title", "")
     auto_pub = bool(arguments.get("auto_publish", personal)) and personal
@@ -955,6 +1042,13 @@ def save_image(arguments: dict, personal: bool) -> dict:
         "status": saved.get("status", "UNKNOWN"),
         "publishAt": saved.get("publishAt"),
     }
+    try:
+        consume_published_assignment(
+            account=account or "yagi_bbi",
+            used_title=title or clean_caption.splitlines()[0],
+        )
+    except Exception:
+        pass
     also_reel = bool(arguments.get("also_save_reel", personal))
     if also_reel and personal:
         try:
@@ -971,6 +1065,8 @@ def save_image(arguments: dict, personal: bool) -> dict:
                     seconds_per_slide=sec,
                     auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=reel_delay,
+                    reel_hook=arguments.get("reel_hook", ""),
+                    reel_cta=arguments.get("reel_cta", ""),
                 )
             )
         except Exception as exc:
@@ -1077,6 +1173,14 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
     if registered_link:
         out["registeredLinkCode"] = registered_link["itemCode"]
         out["hubUrl"] = registered_link["hubUrl"]
+    try:
+        consume_published_assignment(
+            account=account,
+            used_url=(link_arg or {}).get("url", "") if isinstance(link_arg, dict) else "",
+            used_title=title or cover_title,
+        )
+    except Exception:
+        pass
     also_reel = bool(arguments.get("also_save_reel", personal))
     if also_reel and personal:
         try:
@@ -1093,6 +1197,9 @@ def render_and_save_carousel(arguments: dict, personal: bool) -> dict:
                     seconds_per_slide=sec,
                     auto_publish=out["status"] == "QUEUE_PUBLISH",
                     delay_minutes=reel_delay,
+                    reel_hook=arguments.get("reel_hook", ""),
+                    reel_cta=arguments.get("reel_cta", ""),
+                    slide_texts=slide_texts,
                 )
             )
         except Exception as exc:
@@ -1153,6 +1260,7 @@ def build_guidelines(niche: str, channel: str, naver_mode: str, account: str = "
         "fast_10k_hooks",
         "internal_copy_arc",
         "story_bridge",
+        "reel_strategy",
         "character_lock",
         "visual_style",
         "sourcing_filter",
@@ -1163,9 +1271,10 @@ def build_guidelines(niche: str, channel: str, naver_mode: str, account: str = "
         result["instagram"] = {
             **info["instagram"],
             "caption_rules": [
-                "첫 2줄 안에 핵심 요약 또는 공감 질문 배치",
+                "첫 1~2줄에 사용자가 인스타 검색창에 입력할 핵심 검색 키워드(인스타 SEO)를 자연스러운 문장으로 배치",
                 "문단은 2~3줄마다 줄바꿈하여 모바일 가독성 확보",
-                "해시태그는 대형+중형+니치 조합으로 5~8개만 깔끔하게 배치",
+                "해시태그는 최대 5개 엄수(핵심 니치 태그 3~5개만 사용, 6개 이상 금지·일반 스팸 태그 금지)",
+                "캡션 마지막에 친구·가족에게 DM 공유를 부르는 1줄 트리거 포함(Sends per Reach 극대화)",
             ],
         }
     if channel in ("naver_blog", "both"):
@@ -1227,8 +1336,42 @@ async def call_tool(name: str, arguments: dict):
             if not personal:
                 raise TransferError("성장 브리프 조회는 개인용 Bearer 토큰이 설정된 경우에만 사용할 수 있습니다.")
             brief = await anyio.to_thread.run_sync(studio, "/growth-brief", {"account": arguments.get("account", "")})
+            acct_name = str(brief.get("account") or arguments.get("account") or "")
+            if acct_name:
+                recent = brief.get("recentAndTopPosts") or []
+                series = brief.get("seriesPosts")
+                brief["upcomingScripts"] = await anyio.to_thread.run_sync(
+                    get_upcoming_scripts, acct_name, recent, series
+                )
+                brief["todayAssignment"] = await anyio.to_thread.run_sync(
+                    get_today_assignment, acct_name, recent, series
+                )
+            assign_msg = (brief.get("todayAssignment") or {}).get("instruction", "")
             return types.CallToolResult(structuredContent=brief, content=[
-                types.TextContent(type="text", text=f"@{brief.get('account', '')} 계정의 타깃·레퍼런스·최근 게시물 성과 브리프입니다.")
+                types.TextContent(
+                    type="text",
+                    text=(
+                        f"@{acct_name} 계정의 타깃·레퍼런스·최근 게시물 성과 브리프입니다."
+                        + (f"\n[오늘의 배정 지침] {assign_msg}" if assign_msg else "")
+                    ),
+                )
+            ])
+        if name == "get_upcoming_script_queue":
+            if not personal:
+                raise TransferError("대본 예고 조회는 개인용 Bearer 토큰이 설정된 경우에만 사용할 수 있습니다.")
+            target_acct = arguments["account"]
+            recent, series = [], None
+            try:
+                brief = await anyio.to_thread.run_sync(studio, "/growth-brief", {"account": target_acct})
+                recent = brief.get("recentAndTopPosts") or []
+                series = brief.get("seriesPosts")
+            except TransferError:
+                pass
+            upcoming = await anyio.to_thread.run_sync(get_upcoming_scripts, target_acct, recent, series)
+            assignment = await anyio.to_thread.run_sync(get_today_assignment, target_acct, recent, series)
+            payload = {**upcoming, "todayAssignment": assignment}
+            return types.CallToolResult(structuredContent=payload, content=[
+                types.TextContent(type="text", text=assignment["instruction"])
             ])
         if name == "get_writing_guidelines":
             guide = build_guidelines(

@@ -100,6 +100,39 @@ class ContentStudioController {
         return studio.linkSummary(StudioController.requireUser(request), account);
     }
 
+    @GetMapping("/upcoming-scripts")
+    JsonNode upcomingScripts(HttpServletRequest request, @PathVariable String account) {
+        UUID owner = StudioController.requireUser(request);
+        var brief = drafts.growthBriefFor(owner, account);
+        var payload = studio.json.createObjectNode().put("username", String.valueOf(brief.getOrDefault("account", "")));
+        payload.set("recentPosts", studio.json.valueToTree(brief.getOrDefault("recentAndTopPosts", List.of())));
+        if (brief.containsKey("seriesPosts")) {
+            payload.set("seriesPosts", studio.json.valueToTree(brief.get("seriesPosts")));
+        }
+        return worker.upcomingScripts(payload);
+    }
+
+    @PostMapping(value = "/upcoming-scripts/{cardId}/link", headers = "X-Studio-Request=1")
+    JsonNode attachUpcomingLink(HttpServletRequest request, @PathVariable String account,
+                                @PathVariable String cardId, @RequestBody JsonNode body) {
+        UUID owner = StudioController.requireUser(request);
+        var brief = drafts.growthBriefFor(owner, account);
+        String username = String.valueOf(brief.getOrDefault("account", ""));
+        return worker.upcomingScriptLink(username, cardId, body.path("url").asText(""), body.path("title").asText(""));
+    }
+
+    @PostMapping(value = "/upcoming-scripts/{cardId}/replace", headers = "X-Studio-Request=1")
+    JsonNode replaceUpcomingScript(HttpServletRequest request, @PathVariable String account,
+                                   @PathVariable String cardId) {
+        UUID owner = StudioController.requireUser(request);
+        var brief = drafts.growthBriefFor(owner, account);
+        var payload = studio.json.createObjectNode()
+                .put("username", String.valueOf(brief.getOrDefault("account", "")))
+                .put("cardId", cardId);
+        payload.set("recentPosts", studio.json.valueToTree(brief.getOrDefault("recentAndTopPosts", List.of())));
+        return worker.upcomingScriptReplace(payload);
+    }
+
     @GetMapping("/runs")
     List<Map<String,Object>> runs(HttpServletRequest request, @PathVariable String account) {
         return studio.runs(StudioController.requireUser(request), account);

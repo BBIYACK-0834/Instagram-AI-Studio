@@ -36,6 +36,23 @@ class ContentWorkerClient {
         return call("/link-summary", json.createObjectNode().put("username", username).toString());
     }
 
+    JsonNode upcomingScripts(JsonNode payload) {
+        return call("/upcoming-scripts", payload.toString());
+    }
+
+    JsonNode upcomingScriptLink(String username, String cardId, String url, String title) {
+        var payload = json.createObjectNode()
+                .put("username", username)
+                .put("cardId", cardId)
+                .put("url", url == null ? "" : url)
+                .put("title", title == null ? "" : title);
+        return call("/upcoming-scripts/link", payload.toString());
+    }
+
+    JsonNode upcomingScriptReplace(JsonNode payload) {
+        return call("/upcoming-scripts/replace", payload.toString());
+    }
+
     JsonNode trends() {
         return call("/trends", null);
     }
@@ -89,7 +106,11 @@ class ContentWorkerClient {
             JsonNode result = json.readTree(response.body());
             if (response.statusCode() >= 400) {
                 String code = result.path("detail").asText("worker_request_failed");
-                throw failure(code.matches("[a-z_]{1,60}") ? code : "worker_request_failed");
+                String safeCode = code.matches("[a-z_]{1,60}") ? code : "worker_request_failed";
+                if (response.statusCode() == 422 && !"worker_request_failed".equals(safeCode)) {
+                    throw ContentStudio.bad(safeCode);
+                }
+                throw failure(safeCode);
             }
             return result;
         } catch (InterruptedException ex) {
